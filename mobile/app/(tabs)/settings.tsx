@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAuth } from "@/context/AuthContext";
 import { useLeads } from "@/context/LeadsContext";
 import { api, ApiError, getApiBase } from "@/lib/api";
@@ -9,6 +9,7 @@ import type { SyncStatus } from "@/lib/types";
 
 export default function SettingsScreen() {
   const { user, teammates, logout, updateName } = useAuth();
+  const [deletePassword, setDeletePassword] = useState("");
   const { refresh } = useLeads();
   const [name, setName] = useState(user?.displayName || "");
   const [saving, setSaving] = useState(false);
@@ -160,6 +161,8 @@ export default function SettingsScreen() {
         ))}
       </View>
 
+      {user?.role === "admin" ? (
+      <>
       <View style={styles.card}>
         <Text style={styles.section}>Connect Angi Pro</Text>
         <Text style={styles.body}>
@@ -276,9 +279,42 @@ export default function SettingsScreen() {
         />
         <Button label="Import" tone="ghost" onPress={importJson} style={{ marginTop: 10 }} />
       </View>
+      </>
+      ) : null}
 
       {message ? <Text style={styles.ok}>{message}</Text> : null}
       {error ? <Text style={styles.err}>{error}</Text> : null}
+
+      <View style={styles.card}>
+        <Text style={styles.section}>Privacy and your account</Text>
+        <Text style={styles.body}>This app is for APEX Drafting employees. Leads, texts, and call notes stay inside the company.</Text>
+        <Pressable onPress={() => Linking.openURL(`${getApiBase() || ""}/privacy`)}>
+          <Text style={styles.link}>Privacy policy</Text>
+        </Pressable>
+        <Text style={[styles.section, { marginTop: 14 }]}>Delete account</Text>
+        <Text style={styles.body}>Deactivates this login. An admin can reassign your leads. This cannot be undone from the phone.</Text>
+        <TextInput value={deletePassword} onChangeText={setDeletePassword} secureTextEntry placeholder="Password to confirm" placeholderTextColor={colors.muted} style={styles.input} />
+        <Button
+          label="Delete my account"
+          tone="danger"
+          onPress={async () => {
+            setError(null);
+            try {
+              await api("/auth/account/delete", { method: "POST", body: JSON.stringify({ password: deletePassword }) });
+              await logout();
+            } catch (err) {
+              setError(err instanceof ApiError ? err.message : "Could not delete the account");
+            }
+          }}
+          style={{ marginTop: 10 }}
+        />
+        {user?.quoNumber ? <Text style={styles.muted}>Quo line {user.quoNumber}</Text> : null}
+        {user?.role === "admin" ? (
+          <Pressable onPress={() => Linking.openURL(`${getApiBase() || ""}/admin`)}>
+            <Text style={styles.link}>Open the admin desk</Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       <Pressable onPress={logout} style={styles.signOut}>
         <Text style={styles.signOutText}>Sign out</Text>
@@ -330,5 +366,6 @@ const styles = StyleSheet.create({
   ok: { color: colors.success, marginTop: 4, marginBottom: 8, lineHeight: 20 },
   err: { color: colors.danger, marginTop: 8, marginBottom: 8, lineHeight: 20 },
   signOut: { marginTop: 8, alignItems: "center", padding: 14 },
+  link: { color: colors.brassDark, fontWeight: "700", marginTop: 8 },
   signOutText: { color: colors.danger, fontWeight: "700" },
 });

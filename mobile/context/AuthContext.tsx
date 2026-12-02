@@ -10,6 +10,8 @@ type AuthState = {
   teammates: User[];
   error: string | null;
   login: (email: string, password: string) => Promise<void>;
+  startOnboarding: (input: { name: string; quoNumber: string; inviteCode: string }) => Promise<{ onboardingToken: string; quoNumber: string }>;
+  finishOnboarding: (onboardingToken: string, password: string) => Promise<{ pending?: boolean; message?: string }>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   updateName: (displayName: string) => Promise<void>;
@@ -64,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     const data = await api<{ token: string; user: User }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, identifier: email, password }),
     });
     await setSession(data.token, JSON.stringify(data.user));
     setUser(data.user);
@@ -72,6 +74,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.warn("[apex] Push registration skipped", err);
     });
     await refresh();
+  }, [refresh]);
+
+  const startOnboarding = useCallback(async (input: { name: string; quoNumber: string; inviteCode: string }) => {
+    return api<{ onboardingToken: string; quoNumber: string }>("/auth/onboarding/start", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }, []);
+
+  const finishOnboarding = useCallback(async (onboardingToken: string, password: string) => {
+    const data = await api<{ token?: string; user?: User; pending?: boolean; message?: string }>("/auth/onboarding/finish", {
+      method: "POST",
+      body: JSON.stringify({ onboardingToken, password }),
+    });
+    if (data.token && data.user) {
+      await setSession(data.token, JSON.stringify(data.user));
+      setUser(data.user);
+      await refresh();
+    }
+    return { pending: data.pending, message: data.message };
   }, [refresh]);
 
   const logout = useCallback(async () => {
@@ -91,8 +113,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ loading, user, teammates, error, login, logout, refresh, updateName }),
-    [loading, user, teammates, error, login, logout, refresh, updateName]
+    () => ({ loading, user, teammates, error, login, startOnboarding, finishOnboarding, logout, refresh, updateName }),
+    [loading, user, teammates, error, login, startOnboarding, finishOnboarding, logout, refresh, updateName]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

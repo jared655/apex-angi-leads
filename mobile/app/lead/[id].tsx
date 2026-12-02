@@ -13,7 +13,7 @@ import {
 import { Badge, Button } from "@/components/Ui";
 import { useAuth } from "@/context/AuthContext";
 import { useLeads } from "@/context/LeadsContext";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { colors } from "@/lib/theme";
 import type { Lead } from "@/lib/types";
@@ -21,17 +21,30 @@ import type { Lead } from "@/lib/types";
 export default function LeadDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
-  const { getLead, loadLead, claim, followUp, sold, lost, addNote } = useLeads();
+  const { getLead, loadLead, claim, callOutcome, addNote, followUpNoAnswers } = useLeads();
   const [lead, setLead] = useState<Lead | undefined>(id ? getLead(id) : undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [actionNote, setActionNote] = useState("");
+  const [followDate, setFollowDate] = useState("");
+  const [texts, setTexts] = useState<Array<{ id?: string; text?: string; body?: string; createdAt?: string; direction?: string }>>([]);
+  const [outcomeNote, setOutcomeNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
     void loadLead(id)
-      .then(setLead)
+      .then(async (next) => {
+        setLead(next);
+        if (next.stage !== "unclaimed" && next.phone) {
+          try {
+            const history = await api<{ data?: Array<{ id?: string; text?: string; body?: string; createdAt?: string; direction?: string }> }>(`/leads/${id}/messages`);
+            setTexts(history.data || []);
+          } catch {
+            setTexts([]);
+          }
+        }
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Lead not found"));
   }, [id, loadLead]);
 
@@ -57,6 +70,23 @@ export default function LeadDetailScreen() {
     }
   }
 
+  async function runOutcome(action: string, date?: string) {
+    if (!lead) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await callOutcome(lead.id, { action, note: actionNote || undefined, date });
+      setLead(result.lead);
+      const sms = result.sms?.status === "sent" ? " Text sent." : result.sms?.status === "skipped" ? " No text sent." : "";
+      setOutcomeNote(`${result.autoLost ? "Moved to Lost after 5 misses." : `Marked ${result.action}.`}${sms}`);
+      setActionNote("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Action failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!lead) {
     return (
       <View style={styles.center}>
@@ -76,6 +106,7 @@ export default function LeadDetailScreen() {
         <View style={styles.badges}>
           {lead.stage === "unclaimed" ? <Badge label="Unclaimed" tone="brass" /> : null}
           {lead.stage === "claimed" ? <Badge label={lead.needsFollowUp ? "Follow up" : "Active"} tone={lead.needsFollowUp ? "warn" : "info"} /> : null}
+          {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
           {lead.stage === "sold" ? <Badge label="Sold" tone="success" /> : null}
           {lead.stage === "lost" ? <Badge label="Lost" tone="danger" /> : null}
         </View>
@@ -114,27 +145,40 @@ export default function LeadDetailScreen() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       {lead.stage === "unclaimed" ? (
-        <Button
-          label={busy ? "Claiming…" : "Claim this lead"}
-          onPress={() => run(() => claim(lead.id))}
-          disabled={busy}
-        />
+        <View style={styles.card}>
+          <Text style={styles.body}>Name and state only until you claim this lead. One claim at a time.</Text>
+          <Button label={busy ? "Claiming…" : "Claim this lead"} onPress={() => run(() => claim(lead.id))} disabled={busy} style={{ marginTop: 12 }} />
+        </View>
       ) : null}
 
-      {mine && lead.stage === "claimed" ? (
-        <View style={styles.actions}>
-          <TextInput
-            value={actionNote}
-            onChangeText={setActionNote}
-            placeholder="Optional note for follow-up / sold / lost"
-            placeholderTextColor={colors.muted}
-            style={styles.input}
-          />
-          <Button label="Follow up" tone="warn" disabled={busy} onPress={() => run(() => followUp(lead.id, actionNote || undefined))} />
+      {mine ? (
+        <View style={styles.card}>
+          <Text style={styles.section}>After the call</Text>
+          <Text style={styles.body}>
+            Tap the phone number to dial in Quo. Then mark what happened. No-answer count: {followUpNoAnswers[lead.id] || 0}.
+          </Text>
+          <TextInput value={actionNote} onChangeText={setActionNote} placeholder="Optional note" placeholderTextColor={colors.muted} style={[styles.input, { marginTop: 10 }]} />
           <View style={styles.row}>
-            <Button label="Sold" tone="success" disabled={busy} onPress={() => run(() => sold(lead.id, actionNote || undefined))} style={{ flex: 1 }} />
-            <Button label="Lost job" tone="danger" disabled={busy} onPress={() => run(() => lost(lead.id, actionNote || undefined))} style={{ flex: 1 }} />
+            <Button label="Didn't Answer" tone="warn" disabled={busy} onPress={() => runOutcome("didnt_answer")} style={{ flex: 1 }} />
+            <Button label="Voicemail" tone="warn" disabled={busy} onPress={() => runOutcome("voicemail")} style={{ flex: 1 }} />
           </View>
+          <Button label="No answer on follow-ups" tone="ghost" disabled={busy} onPress={() => runOutcome("follow_up_no_answer")} style={{ marginTop: 8 }} />
+          <Text style={[styles.section, { marginTop: 14 }]}>Follow up date</Text>
+          <TextInput value={followDate} onChangeText={setFollowDate} placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} style={styles.input} />
+          <View style={styles.row}>
+            {nextDates().map((day) => (
+              <Pressable key={day} onPress={() => setFollowDate(day)} style={styles.dateChip}>
+                <Text style={styles.dateChipText}>{day.slice(5)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Button label="Follow Up" tone="warn" disabled={busy || !followDate} onPress={() => runOutcome("follow_up", followDate)} style={{ marginTop: 8 }} />
+          <View style={[styles.row, { marginTop: 8 }]}>
+            <Button label="Active" tone="ghost" disabled={busy} onPress={() => runOutcome("active")} style={{ flex: 1 }} />
+            <Button label="Sold" tone="success" disabled={busy} onPress={() => runOutcome("sold")} style={{ flex: 1 }} />
+            <Button label="Lost" tone="danger" disabled={busy} onPress={() => runOutcome("lost")} style={{ flex: 1 }} />
+          </View>
+          {outcomeNote ? <Text style={[styles.body, { marginTop: 10 }]}>{outcomeNote}</Text> : null}
         </View>
       ) : null}
 
@@ -165,8 +209,20 @@ export default function LeadDetailScreen() {
         </View>
       ) : null}
 
+      {mine ? (
+        <View style={styles.card}>
+          <Text style={styles.section}>Recent texts</Text>
+          {texts.length === 0 ? <Text style={styles.body}>No texts loaded for this lead.</Text> : null}
+          {texts.slice(0, 8).map((message, index) => (
+            <Text key={message.id || String(index)} style={styles.body}>
+              {(message.direction || "text") + ": " + (message.text || message.body || "")}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
       <View style={styles.card}>
-        <Text style={styles.section}>Activity</Text>
+        <Text style={styles.section}>Notes and activity</Text>
         {lead.events.length === 0 ? <Text style={styles.body}>No activity yet.</Text> : null}
         {lead.events.map((event) => (
           <View key={event.id} style={styles.event}>
@@ -180,6 +236,21 @@ export default function LeadDetailScreen() {
       </View>
     </ScrollView>
   );
+}
+
+function nextDates(): string[] {
+  const days: string[] = [];
+  const cursor = new Date();
+  for (let i = 0; i < 16 && days.length < 6; i += 1) {
+    cursor.setDate(cursor.getDate() + 1);
+    const day = cursor.getDay();
+    if (day === 0 || day === 6) continue;
+    const y = cursor.getFullYear();
+    const m = String(cursor.getMonth() + 1).padStart(2, "0");
+    const d = String(cursor.getDate()).padStart(2, "0");
+    days.push(`${y}-${m}-${d}`);
+  }
+  return days;
 }
 
 function Row({ label, value, onPress }: { label: string; value: string | null | undefined; onPress?: () => void }) {
@@ -235,6 +306,8 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 11, color: colors.muted, letterSpacing: 0.6, textTransform: "uppercase", fontWeight: "700" },
   rowValue: { fontSize: 16, color: colors.navy, marginTop: 2 },
   link: { textDecorationLine: "underline" },
+  dateChip: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: colors.white },
+  dateChipText: { color: colors.navy, fontWeight: "700", fontSize: 12 },
   event: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.paperDark },
   eventType: { fontWeight: "700", color: colors.navy, textTransform: "capitalize" },
   eventMeta: { color: colors.muted, fontSize: 12, marginBottom: 4 },

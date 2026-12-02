@@ -1,0 +1,565 @@
+--- /workspace/apex-dialer/app/state.py	2026-12-01 03:20:29.726511061 -0700
++++ dialer/app/state.py	2026-12-02 11:11:19.319033095 -0700
+@@ -19,6 +19,7 @@
+ from zoneinfo import ZoneInfo
+ 
+ from . import config
++from . import hangup as hangupmod
+ from . import leads as leadsmod
+ from . import quo
+ from . import remote_state
+@@ -1024,6 +1025,46 @@
+             gen_at_start = getattr(self, "dial_generation", 0)
+         if not lid:
+             raise RuntimeError("No lead to update.")
++        # Optional hang-up: "This is voicemail" while a Quo call is still live. Fire and forget so
++        # the status change is never delayed or broken by it. Off unless HANGUP_ON_VOICEMAIL=1.
++        if (
++            getattr(config, "HANGUP_ON_VOICEMAIL", False)
++            and not dry_run and not is_view and not is_manual and not is_inbound
++            and (action == "voicemail" or (action in {"no_answer", "no-answer", "didnt_answer"} and (note or "").lower().startswith("voicemail")))
++        ):
++            live_call = self.current_call
++            if live_call and not quo.is_terminal(live_call) and (live_call.get("direction") or "outgoing") == "outgoing":
++                threading.Thread(target=self._hangup_quietly, name="quo-hangup", daemon=True).start()
++        # Follow Up leads (Follow Ups / Calls for Today): a dialed miss ("Didn't Answer" or
++        # "This is voicemail") is a Follow Up No answer, NOT a move to Didn't Answer. The
++        # lead stays in Follow Ups, the visible No answer counter goes up, the callback
++        # moves to the next business day, and no text is sent by this action. Only the
++        # after-call buttons do this; an explicit card "Move to" (manual), a card opened
++        # without calling (view) and an incoming-call update are left exactly as before.
++        if (
++            not is_fu_no_answer
++            and not is_view
++            and not is_manual
++            and not is_inbound
++            and action in {"no_answer", "no-answer", "didnt_answer", "voicemail"}
++            and self._is_follow_up_lead(lead, stage, needs_fu)
++        ):
++            was_voicemail = action == "voicemail" or (note or "").lower().startswith("voicemail")
++            is_fu_no_answer = True
++            action = "follow_up_no_answer"
++            if not follow_up_date:
++                follow_up_date = leadsmod.next_business_day()
++            note = (
++                f"{'Voicemail' if was_voicemail else 'No answer'} (Apex Dialer) — "
++                f"rescheduled to {follow_up_date}"
++            )
++        # Read the strike count BEFORE the Apex call: /no-answer adds a no_answer event, and the
++        # list refresh after it would otherwise make a first miss count as 2 (events + this click).
++        attempts_before = (
++            self.attempt_count(lid)
++            if (action in {"no_answer", "no-answer", "didnt_answer", "voicemail"} and not dry_run and not is_view and not is_inbound and not is_manual)
++            else None
++        )
+         # Already on Didn't Answer: calling the API would 409 and may not be needed.
+         already = action in {"no_answer", "no-answer", "didnt_answer"} and stage == "no_answer"
+         already_active = action in {"active", "claimed", "back_to_active"} and stage == "claimed" and not needs_fu
+@@ -1125,8 +1166,8 @@
+         # already had ≥5 before this click. Incoming-call status clicks
+         # never increment attempts and never auto-Lost.
+         if (action in {"no_answer", "no-answer", "didnt_answer", "voicemail"} and not dry_run and lid and not is_inbound and not is_manual):
+-            before = self.attempt_count(lid)
+-            after = self.record_attempt(lid, source="dialer")
++            before = attempts_before if attempts_before is not None else self.attempt_count(lid)
++            after = self.record_attempt(lid, source="dialer", base=before)
+             result = dict(result or {})
+             result["attempts"] = after
+             result["attemptLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 5)
+@@ -1374,6 +1415,21 @@
+         self._store_card_cache(lead_id, card)
+         return {"lead": pub, "card": card, "bucket": bucket, "bucketLabel": label, "limited": False, "readOnly": readonly}
+ 
++    def _hangup_quietly(self) -> None:
++        try:
++            res = hangupmod.hangup_active_call()
++            log.info("voicemail hang-up: %s", res.get("reason"))
++        except Exception:
++            log.exception("voicemail hang-up")
++
++    @staticmethod
++    def _is_follow_up_lead(lead: dict | None, stage: str | None, needs_fu: bool) -> bool:
++        """True for leads in Follow Ups / Calls for Today (not New, Active or Didn't Answer)."""
++        if (stage or "") == "no_answer":
++            return False
++        bucket = (lead or {}).get("listName")
++        return bool(needs_fu) or bucket in {"follow_ups", CALLS_TODAY}
++
+     def _never_text_block(self, lead: dict | None, raw: dict | None) -> dict | None:
+         """Refuse /no-answer (which always texts) for the standing never-text list."""
+         combined = {**(raw or {}), **(lead or {})}
+@@ -1459,10 +1515,12 @@
+             )
+         return 0
+ 
+-    def record_attempt(self, lead_id: str, *, source: str = "dialer") -> int:
+-        """Increment the local no-answer attempt count by one from the current displayed count."""
++    def record_attempt(self, lead_id: str, *, source: str = "dialer", base: int | None = None) -> int:
++        """Increment the local no-answer attempt count by one from the current displayed count.
++
++        `base` is the count read before this click's Apex call (see apply_status)."""
+         now = datetime.now(timezone.utc).isoformat()
+-        current = self.attempt_count(lead_id)
++        current = self.attempt_count(lead_id) if base is None else int(base)
+         nxt = current + 1
+         with self._conn() as c:
+             c.execute(
+--- /workspace/apex-dialer/app/config.py	2026-12-01 03:20:36.790767141 -0700
++++ dialer/app/config.py	2026-12-02 11:11:10.034628028 -0700
+@@ -132,6 +132,16 @@
+ # After this many no-answer / voicemail attempts, auto-move the lead to Lost (no SMS).
+ NO_ANSWER_LOST_AFTER = 5
+ 
++# Optional: when Jared presses "This is voicemail", send the Quo desktop app's hang-up
++# shortcut to end the call (Windows only; see app/hangup.py). OFF unless turned on in .env.
++HANGUP_ON_VOICEMAIL = _b("HANGUP_ON_VOICEMAIL", False)
++# Quo's documented hang-up shortcut is Shift+Cmd+H on Mac; the Windows equivalent is assumed
++# to be Ctrl+Shift+H. Verify in Quo's call window tooltip before enabling.
++HANGUP_HOTKEY = _s("HANGUP_HOTKEY", "ctrl+shift+h")
++HANGUP_QUO_PROCESSES = [x.strip() for x in _s("HANGUP_QUO_PROCESSES", "Quo.exe,OpenPhone.exe").split(",") if x.strip()]
++# Never steal focus from these apps (e.g. OBS while streaming).
++HANGUP_SKIP_IF_FOREGROUND = [x.strip() for x in _s("HANGUP_SKIP_IF_FOREGROUND", "obs64.exe,obs32.exe").split(",") if x.strip()]
++
+ # How often a running dialer re-fetches Apex lists + shared dialer state (seconds).
+ LIST_REFRESH_SECONDS = int(_s("LIST_REFRESH_SECONDS", "25") or "25")
+ # Short lock so two PCs do not auto-dial the same lead at once.
+--- /workspace/apex-dialer/static/app.js	2026-12-01 03:21:18.375975421 -0700
++++ dialer/static/app.js	2026-12-02 11:08:30.995689366 -0700
+@@ -536,8 +536,15 @@
+         body: JSON.stringify(body),
+       });
+       let msg = "Updated in the Apex app.";
+-      if (action === "no_answer") msg = isManual ? "Moved to Didn't Answer in the Apex app. The usual Didn't Answer text was sent." : "Moved to Didn't Answer — same as on the phone app.";
+-      else if (action === "follow_up_no_answer") {
++      /* A dialed Didn't Answer / Voicemail on a Follow Up lead is turned into a Follow Up
++         No answer by the server; show the matching message. */
++      const effAction = (action === "no_answer" && state && state.statusResult && state.statusResult.action === "follow_up_no_answer") ? "follow_up_no_answer" : action;
++      if (effAction === "no_answer") {
++        const sms = (state && state.statusResult && state.statusResult.sms) || null;
++        const smsNote = !sms ? "" : sms.status === "sent" ? " Text sent." : sms.status === "failed" ? " The text failed to send." : " No text was sent.";
++        msg = (isManual ? "Moved to Didn't Answer in the Apex app." : "Moved to Didn't Answer — same as on the phone app.") + smsNote;
++      }
++      else if (effAction === "follow_up_no_answer") {
+         const res = (state && state.statusResult) || {};
+         const n = res.followUpNoAnswerCount;
+         const d = res.followUpDate || (extra && extra.date) || "the next business day";
+@@ -1366,7 +1373,7 @@
+       btn.textContent = "Confirm — No answer"; btn.className = "btn btn-status-na";
+     } else if (action === "voicemail") {
+       title.textContent = "Mark " + name + " as Voicemail (Didn't Answer)?";
+-      sub.textContent = "This moves them to Didn't Answer with a Voicemail note and sends the usual Didn't Answer text to " + name + "." + none;
++      sub.textContent = "This moves them to Didn't Answer with a Voicemail note and texts " + name + ". If it's our first time reaching out, they get the friendly first-contact text with their name." + none;
+       btn.textContent = "Confirm — Voicemail"; btn.className = "btn btn-status-na";
+     } else {
+       title.textContent = "Move " + name + " to Didn't Answer?";
+--- /workspace/apex-dialer/static/index.html	2026-12-01 03:20:51.679234126 -0700
++++ dialer/static/index.html	2026-12-02 11:06:11.601607784 -0700
+@@ -249,6 +249,6 @@
+   </div>
+ 
+   <script src="/static/dial_helpers.js?v=25"></script>
+-  <script src="/static/app.js?v=25"></script>
++  <script src="/static/app.js?v=26"></script>
+ </body>
+ </html>
+--- /workspace/apex-dialer/README.md	2026-12-01 03:20:56.091361843 -0700
++++ dialer/README.md	2026-12-02 11:12:35.786365187 -0700
+@@ -36,8 +36,14 @@
+ 
+ The countdown pauses. Choose:
+ 
+-- **Didn't Answer** — `POST /leads/:id/no-answer` (same as the phone app). The lead moves to Didn't Answer here and on the phone. **This may also send the usual didn't-answer follow-up text**, the same way the phone app does. If the lead is already on Didn't Answer, no API call is made (so no extra text). This counts toward the 5-attempt Lost Job rule.
++- **Didn't Answer** — `POST /leads/:id/no-answer` (same as the phone app). The lead moves to Didn't Answer here and on the phone. **This also sends a Didn't Answer text from the Apex app (Fly), the same way the phone app does.** The first time we reach out to a lead (no earlier Didn't Answer, sent text, follow-up, or Sold/Lost on the lead), the text is the friendly first-contact message that starts with the lead's first name ("Hi Jay, this is Jared with APEX Drafting…", or "Hi there," if the name is missing). Any later move into Didn't Answer sends the original generic text. **This is voicemail** uses the same path. If the lead is already on Didn't Answer nothing is texted. If the lead is already on Didn't Answer, no API call is made (so no extra text). This counts toward the 5-attempt Lost Job rule.
+ - **No answer** (Follow Up and Calls for Today leads) — keeps the lead in Follow Up and `POST /leads/:id/follow-up` with the next business day (Monday–Friday, America/Denver; Friday/Saturday/Sunday go to Monday), the same Apex path as the Follow Up date picker. A per-lead **No answer** counter (stored in the local dialer database, separate from the 5-strike attempts table) goes up by one and is shown on the lead as `No answer: 2`. This button does **not** send a text, does **not** count toward the 5-attempt Lost Job rule, and never auto-Lost. The 9:00 AM Mountain Time follow-up text may still go out on the new date, same as when you pick a Follow Up date yourself. The button is also on each Follow Up list row and on the open-lead card. If Start Dialer is running, it continues to the next call like the other outcomes.
++- **Didn't Answer / This is voicemail by bucket** (after-call buttons while dialing; an explicit card **Move to** is unchanged):
++  - **New → Active lead, first time reaching out:** moves to Didn't Answer and the Apex app sends the friendly named first-contact text (counts as attempt 1 of 5). Each lead gets its own text with its own first name.
++  - **Follow Ups / Calls for Today:** treated as **No answer** — the lead stays in Follow Ups, the No answer counter goes up, the callback moves to the next business day, and **no text is sent by this action**. It does not count toward the 5-attempt Lost Job rule and never auto-Losts (same as the No answer button). The 9:00 AM follow-up text for the new date can still go out, as before.
++  - **Already on Didn't Answer:** no API call and no text; counts one attempt toward the 5-miss Lost Job rule (the 5th auto-moves to Lost, no text).
++  - The strike count is now read before the Apex call, so a first miss counts as 1, not 2.
++- **Optional: hang up on voicemail** — set `HANGUP_ON_VOICEMAIL=1` in `.env` to send Quo's hang-up shortcut to the Quo desktop window when you press **This is voicemail** during a live call (Windows only; off by default; see `app/hangup.py`). Quo has no API or link that ends a call.
+ - **Follow Up** — `POST /leads/:id/follow-up` with `{ note, date }` where `date` is `YYYY-MM-DD` (same as the phone app / fu-ship). Default is 2 days out, America/Denver; today is allowed, past dates are rejected. The lead moves to Follow Ups. This does **not** send a text immediately. The existing daily job at **9:00 AM Mountain Time** texts leads whose `follow_up_date` is today or earlier and whose follow-up text has not already been sent.
+ - **Sold** — `POST /leads/:id/sold` with `{ note }` only (no `template`, so the intake email is skipped). No text is sent. The lead drops out of the dialer lists.
+ - **Lost Job** — `POST /leads/:id/lost` with `{ note }`. No text or email. The lead drops out of the dialer lists. After **5** no-answer / voicemail attempts on a lead, the dialer automatically POSTs this same Lost endpoint (no text) and shows a notice. Existing leads already at 5 or more attempts are **not** moved automatically.
+--- /workspace/apex-dialer/.env.example	2026-12-01 03:20:58.815439212 -0700
++++ dialer/.env.example	2026-12-02 11:12:35.774364665 -0700
+@@ -31,3 +31,11 @@
+ PUBLIC_URL=
+ DATA_DIR=./data
+ APEX_API_BASE=https://apex-angi-leads-api.fly.dev/api
++
++# Optional (OFF by default): pressing "This is voicemail" ends the live Quo desktop call by
++# sending Quo's hang-up shortcut to the Quo window (Windows only, no AutoHotkey). Test it once
++# by hand first. HANGUP_HOTKEY must match the shortcut Quo shows in its call-window tooltip.
++HANGUP_ON_VOICEMAIL=0
++# HANGUP_HOTKEY=ctrl+shift+h
++# HANGUP_QUO_PROCESSES=Quo.exe,OpenPhone.exe
++# HANGUP_SKIP_IF_FOREGROUND=obs64.exe,obs32.exe
+--- /dev/null	2026-12-01 01:44:41.906450424 -0700
++++ dialer/app/hangup.py	2026-12-02 11:11:10.014627155 -0700
+@@ -0,0 +1,133 @@
++"""Optional: hang up the active Quo desktop call when Jared presses "This is voicemail".
++
++There is NO Quo API or deep link that ends a normal call (the API is read-only for calls;
++`openphone://` only supports dial and message, and `cancel-agent-call` is for Sona AI calls).
++The only supported way is the Quo desktop app's own hang-up keyboard shortcut, so this module
++brings the Quo window forward, sends that one shortcut with Windows SendInput (plain ctypes,
++no AutoHotkey), and puts focus back where it was.
++
++OFF by default (HANGUP_ON_VOICEMAIL=0). Windows only. It never types anything unless the Quo
++window really became the foreground window first.
++"""
++
++from __future__ import annotations
++
++import logging
++import sys
++import time
++
++from . import config
++
++log = logging.getLogger("apex-dialer.hangup")
++
++_VK = {"ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B}
++
++
++def parse_hotkey(spec: str) -> list[int]:
++    """'ctrl+shift+h' -> virtual-key codes [0x11, 0x10, 0x48]. Raises ValueError on junk."""
++    keys: list[int] = []
++    for part in (spec or "").lower().replace(" ", "").split("+"):
++        if not part:
++            continue
++        if part in _VK:
++            keys.append(_VK[part])
++        elif len(part) == 1 and part.isalnum():
++            keys.append(ord(part.upper()))
++        elif part.startswith("f") and part[1:].isdigit() and 1 <= int(part[1:]) <= 12:
++            keys.append(0x70 + int(part[1:]) - 1)
++        else:
++            raise ValueError(f"Unsupported hotkey part: {part!r}")
++    if len(keys) < 2:
++        raise ValueError("Hotkey needs at least one modifier and one key")
++    return keys
++
++
++def hangup_active_call() -> dict:
++    """Send the Quo hang-up shortcut. Never raises; returns {ok, reason}."""
++    if not sys.platform.startswith("win"):
++        return {"ok": False, "reason": "unsupported_platform"}
++    try:
++        keys = parse_hotkey(config.HANGUP_HOTKEY)
++        return _windows_hangup(keys)
++    except Exception as e:  # never let a hang-up problem break the status change
++        log.exception("hang-up failed")
++        return {"ok": False, "reason": f"error: {type(e).__name__}"}
++
++
++def _windows_hangup(keys: list[int]) -> dict:  # pragma: no cover - needs a real Windows desktop
++    import ctypes
++    from ctypes import wintypes
++
++    user32 = ctypes.WinDLL("user32", use_last_error=True)
++    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
++    quo_exes = {n.lower() for n in config.HANGUP_QUO_PROCESSES}
++    skip_fg = {n.lower() for n in config.HANGUP_SKIP_IF_FOREGROUND}
++
++    def exe_of(hwnd) -> str:
++        pid = wintypes.DWORD()
++        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
++        h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
++        if not h:
++            return ""
++        try:
++            buf = ctypes.create_unicode_buffer(520)
++            size = wintypes.DWORD(520)
++            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
++                return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
++            return ""
++        finally:
++            kernel32.CloseHandle(h)
++
++    fg = user32.GetForegroundWindow()
++    if fg and exe_of(fg) in skip_fg:
++        return {"ok": False, "reason": "skipped_foreground_app"}
++
++    found: list[int] = []
++    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
++
++    def cb(hwnd, _lp):
++        if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0 and exe_of(hwnd) in quo_exes:
++            found.append(hwnd)
++        return True
++
++    user32.EnumWindows(EnumProc(cb), 0)
++    if not found:
++        return {"ok": False, "reason": "quo_window_not_found"}
++    target = found[0]
++
++    if user32.IsIconic(target):
++        user32.ShowWindow(target, 9)  # SW_RESTORE
++    me = kernel32.GetCurrentThreadId()
++    fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
++    attached = bool(fg_thread and fg_thread != me and user32.AttachThreadInput(me, fg_thread, True))
++    try:
++        user32.SetForegroundWindow(target)
++    finally:
++        if attached:
++            user32.AttachThreadInput(me, fg_thread, False)
++    time.sleep(0.2)
++    if user32.GetForegroundWindow() != target:
++        return {"ok": False, "reason": "could_not_focus_quo"}  # type nothing into the wrong window
++
++    class KEYBDINPUT(ctypes.Structure):
++        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
++                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
++
++    class _U(ctypes.Union):
++        _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
++
++    class INPUT(ctypes.Structure):
++        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
++
++    def send(vk: int, up: bool) -> None:
++        inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(vk, 0, 0x0002 if up else 0, 0, 0)))
++        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
++
++    for vk in keys:
++        send(vk, False)
++    for vk in reversed(keys):
++        send(vk, True)
++    time.sleep(0.15)
++    if fg and fg != target:
++        user32.SetForegroundWindow(fg)  # give focus back
++    return {"ok": True, "reason": "sent"}
+--- /dev/null	2026-12-01 01:44:41.906450424 -0700
++++ dialer/tests/test_voicemail_first_contact.py	2026-12-02 11:11:19.319033095 -0700
+@@ -0,0 +1,230 @@
++"""Voicemail / Didn't Answer rules by bucket (patch: first-contact text + Follow Up No answer)."""
++import sys
++from datetime import datetime, timezone
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++
++from app import config
++from app.leads import next_business_day
++from app.state import Dialer
++from test_pipeline import ACTIVE, FOLLOW, JAY, _pipe, _wire
++
++
++def _spy_factory(store, live):
++    """Fake Apex API: records every call and moves the lead like the real endpoints do."""
++
++    def spy(lead_id, action, *, note=None, follow_up_date=None, dry_run=False, client=None, skip_sms=False):
++        live.append({"id": lead_id, "action": action, "note": note, "date": follow_up_date, "dry_run": dry_run})
++        if dry_run:
++            return {"ok": True, "dryRun": True, "path": f"/leads/{lead_id}/{action}", "smsPossible": False}
++        pipe = store["pipe"]
++        moved = None
++        for key in ("no_answer", "follow_ups", "active"):
++            keep = []
++            for l in pipe[key]:
++                if l.get("id") == lead_id:
++                    moved = dict(l)
++                else:
++                    keep.append(l)
++            pipe[key] = keep
++        if moved:
++            if action == "no_answer":
++                moved.update(stage="no_answer", needsFollowUp=False)
++                moved["events"] = list(moved.get("events") or []) + [{"type": "no_answer", "createdAt": "2026-12-02T00:00:00Z"}]
++                pipe["no_answer"].append(moved)
++            elif action == "follow_up":
++                moved.update(stage="claimed", needsFollowUp=True, followUpDate=follow_up_date)
++                pipe["follow_ups"].append(moved)
++        return {"ok": True, "dryRun": dry_run, "path": f"/leads/{lead_id}/{action}", "smsPossible": action == "no_answer",
++                "sms": {"status": "sent", "detail": "stub"} if action == "no_answer" else None}
++
++    return spy
++
++
++def _install(monkeypatch, store, live):
++    spy = _spy_factory(store, live)
++    monkeypatch.setattr("app.leads.set_lead_status", spy)
++    monkeypatch.setattr("app.state.leadsmod.set_lead_status", spy)
++
++
++def test_voicemail_on_follow_up_lead_is_follow_up_no_answer(tmp_path, monkeypatch):
++    """Follow Ups: stays in Follow Ups, counter +1, next business day, no Didn't Answer, no 5-strike count."""
++    store = {"pipe": _pipe(no_answer=[], active=[])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "fu-vm.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    d.reset_attempts("F1")
++    for _ in range(4):
++        d.record_attempt("F1", source="test")  # a 5th strike would have auto-Lost
++    snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id="F1")
++    res = snap["statusResult"]
++    assert res["action"] == "follow_up_no_answer"
++    assert res["followUpDate"] == next_business_day()
++    assert res["followUpNoAnswerCount"] == 1
++    assert [c["action"] for c in live] == ["follow_up"]  # never /no-answer => never a text
++    assert live[0]["note"].startswith("Voicemail (Apex Dialer)")
++    assert d.attempt_count("F1") == 4 and snap.get("autoLost") is None
++    assert any(l["id"] == "F1" for l in snap["lists"]["follow_ups"])
++    assert not any(l["id"] == "F1" for l in snap["lists"]["no_answer"])
++    # Didn't Answer button behaves the same, and the counter keeps climbing without ever auto-Losting.
++    for n in range(2, 8):
++        s = d.apply_status("no_answer", lead_id="F1")
++        assert s["statusResult"]["followUpNoAnswerCount"] == n
++    assert all(c["action"] == "follow_up" for c in live)
++    assert d.attempt_count("F1") == 4
++    d.shutdown()
++
++
++def test_voicemail_on_calls_for_today_lead_is_follow_up_no_answer(tmp_path, monkeypatch):
++    today = datetime.now(timezone.utc).astimezone().date().isoformat()
++    fu = dict(FOLLOW, id="F9", customerName="Today Person", phone="8015550199", followUpDate=today)
++    store = {"pipe": _pipe(no_answer=[], active=[], follow_ups=[fu])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "ct-vm.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id="F9")
++    assert snap["statusResult"]["action"] == "follow_up_no_answer"
++    assert [c["action"] for c in live] == ["follow_up"]
++    d.shutdown()
++
++
++def test_manual_card_move_to_didnt_answer_on_follow_up_is_unchanged(tmp_path, monkeypatch):
++    """An explicit card 'Move to Didn't Answer' is still a real move (Jared chose it)."""
++    store = {"pipe": _pipe(no_answer=[], active=[])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "manual.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    snap = d.apply_status("no_answer", lead_id="F1", manual=True, view=True)
++    assert [c["action"] for c in live] == ["no_answer"]
++    assert any(l["id"] == "F1" for l in snap["lists"]["no_answer"])
++    d.shutdown()
++
++
++def test_voicemail_on_didnt_answer_lead_makes_no_call_and_counts_attempt(tmp_path, monkeypatch):
++    store = {"pipe": _pipe(follow_ups=[], active=[])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "na-vm.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    before = d.attempt_count("L1")
++    snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id="L1")
++    assert all(c["dry_run"] for c in live)  # preview only, no live POST => no text
++    assert d.attempt_count("L1") == before + 1 == snap["statusResult"]["attempts"]
++    assert any(l["id"] == "L1" for l in snap["lists"]["no_answer"])
++    d.shutdown()
++
++
++def test_ten_new_active_leads_in_one_session_each_move_and_count_once(tmp_path, monkeypatch):
++    """Dialer side of the 10-lead run: every Active voicemail POSTs /no-answer for ITS OWN lead id.
++    (The named text per lead is built by the Fly app; see fly-api/src/firstContactSms.test.ts.)"""
++    leads = [
++        dict(ACTIVE, id=f"N{i:02d}", customerName=f"Person{i:02d} Example", phone=f"80155502{i:02d}")
++        for i in range(10)
++    ]
++    store = {"pipe": _pipe(no_answer=[], follow_ups=[], active=list(leads), unclaimed=[])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "ten.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    for lead in leads:
++        snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id=lead["id"])
++        res = snap["statusResult"]
++        assert res["ok"] and res.get("action") != "follow_up_no_answer"
++        assert res["attempts"] == 1
++        assert snap.get("autoLost") is None
++    posts = [c for c in live if not c["dry_run"]]
++    assert [c["id"] for c in posts] == [l["id"] for l in leads]
++    assert all(c["action"] == "no_answer" for c in posts)
++    assert len({c["id"] for c in posts}) == 10
++    final = d.snapshot()
++    assert sorted(l["id"] for l in final["lists"]["no_answer"]) == sorted(l["id"] for l in leads)
++    assert final["lists"]["active"] == []
++    assert all(d.attempt_count(l["id"]) == 1 for l in leads)
++    d.shutdown()
++
++
++def test_fifth_voicemail_on_didnt_answer_lead_still_auto_lost(tmp_path, monkeypatch):
++    """Existing 5-miss rule is untouched for Didn't Answer / Active leads."""
++    store = {"pipe": _pipe(follow_ups=[], active=[])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / "five.sqlite")
++    d.refresh_lists()
++    live = []
++    _install(monkeypatch, store, live)
++    d.reset_attempts("L1")
++    for _ in range(4):
++        d.record_attempt("L1", source="test")
++    assert d.attempt_count("L1") == 4
++    snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id="L1")
++    assert snap["statusResult"]["attempts"] == 5
++    assert any(c["action"] == "lost" for c in live)
++    d.shutdown()
++
++
++# ---- optional Quo hang-up on "This is voicemail" (off by default) ----
++
++def _live_call(d):
++    d.current_call = {"id": "AC-live", "direction": "outgoing", "status": "in-progress"}
++
++
++def _run_hangup_case(tmp_path, monkeypatch, *, enabled, action="no_answer", note="Voicemail (Apex Dialer)", manual=False, call=True, lead="A1"):
++    import threading
++    from app import hangup
++
++    calls = []
++    done = threading.Event()
++    monkeypatch.setattr(config, "HANGUP_ON_VOICEMAIL", enabled, raising=False)
++    monkeypatch.setattr(hangup, "hangup_active_call", lambda: (calls.append(1), done.set(), {"ok": True, "reason": "sent"})[2])
++    store = {"pipe": _pipe(no_answer=[], follow_ups=[FOLLOW])}
++    _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
++    d = Dialer(db_path=tmp_path / f"hang-{enabled}-{action}-{manual}-{call}.sqlite")
++    d.refresh_lists()
++    _install(monkeypatch, store, [])
++    if call:
++        _live_call(d)
++    kw = {"manual": True} if manual else {}
++    d.apply_status(action, note=note, lead_id=lead, **kw)
++    done.wait(0.5)
++    d.shutdown()
++    return len(calls)
++
++
++def test_hangup_is_off_by_default_and_sends_nothing(tmp_path, monkeypatch):
++    assert getattr(config, "HANGUP_ON_VOICEMAIL") is False
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=False) == 0
++
++
++def test_hangup_fires_once_for_voicemail_on_live_call_when_enabled(tmp_path, monkeypatch):
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=True) == 1
++    # Also for a Follow Up lead (converted to Follow Up No answer) — the call is still live.
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=True, lead="F1") == 1
++
++
++def test_hangup_not_for_plain_didnt_answer_manual_or_ended_call(tmp_path, monkeypatch):
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=True, note=None) == 0  # Didn't Answer button
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=True, manual=True) == 0  # card "Move to"
++    assert _run_hangup_case(tmp_path, monkeypatch, enabled=True, call=False) == 0  # nothing live
++
++
++def test_hotkey_parser_and_nonwindows_is_safe():
++    from app import hangup
++    assert hangup.parse_hotkey("ctrl+shift+h") == [0x11, 0x10, 0x48]
++    for bad in ("h", "ctrl+", "ctrl+bogus"):
++        try:
++            hangup.parse_hotkey(bad)
++        except ValueError:
++            continue
++        raise AssertionError(bad)
++    import sys
++    if not sys.platform.startswith("win"):
++        assert hangup.hangup_active_call() == {"ok": False, "reason": "unsupported_platform"}

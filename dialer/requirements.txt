@@ -1,0 +1,8 @@
+fastapi==0.119.1
+uvicorn[standard]==0.38.0
+httpx==0.28.1
+itsdangerous==2.2.0
+python-multipart==0.0.20
+pytest==8.4.2
+python-dotenv==1.2.1
+tzdata==2025.2

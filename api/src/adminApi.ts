@@ -1,0 +1,216 @@
+import { parse } from "csv-parse/sync";
+import { randomUUID } from "node:crypto";
+import { db, nowIso } from "./db.ts";
+import { normalizePhone } from "./quo.ts";
+import { insertNormalizedLead } from "./leads.ts";
+import { listTemplates, updateTemplate } from "./templates.ts";
+import { setInviteCode } from "./backfill.ts";
+import { listUsers, setUserPassword, setUserRole, setUserStatus, toPublicUser } from "./auth.ts";
+import type { UserStatus } from "./types.ts";
+
+const HEADER_ALIASES: Record<string, string[]> = {
+  name: ["name", "full name", "customer", "customer name", "client", "lead name"],
+  phone: ["phone", "mobile", "cell", "phone number", "telephone"],
+  email: ["email", "e-mail", "email address"],
+  city: ["city", "town"],
+  state: ["state", "st"],
+  project: ["project", "service", "task", "task name", "job", "project type"],
+  notes: ["notes", "note", "comments", "comment", "description", "details"],
+};
+
+export type ColumnMap = Partial<Record<"name" | "phone" | "email" | "city" | "state" | "project" | "notes", string>>;
+
+export function suggestMapping(headers: string[]): ColumnMap {
+  const mapping: ColumnMap = {};
+  for (const header of headers) {
+    const norm = header.trim().toLowerCase();
+    for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
+      if (aliases.includes(norm) && !mapping[field as keyof ColumnMap]) {
+        mapping[field as keyof ColumnMap] = header;
+      }
+    }
+  }
+  return mapping;
+}
+
+function phoneKey(raw: string | null | undefined): string | null {
+  const e164 = normalizePhone(raw);
+  if (!e164) return null;
+  const digits = e164.replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
+export function existingPhones(): Set<string> {
+  const rows = db.prepare("SELECT phone FROM leads WHERE phone IS NOT NULL AND TRIM(phone) != ''").all() as Array<{ phone: string }>;
+  const set = new Set<string>();
+  for (const row of rows) {
+    const key = phoneKey(row.phone);
+    if (key) set.add(key);
+  }
+  return set;
+}
+
+export type PreviewRow = {
+  line: number;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  city: string | null;
+  state: string | null;
+  project: string | null;
+  notes: string | null;
+  duplicate: boolean;
+  error: string | null;
+};
+
+export function previewCsv(text: string, mapping?: ColumnMap): { headers: string[]; mapping: ColumnMap; rows: PreviewRow[] } {
+  const records = parse(text, { columns: true, skip_empty_lines: true, trim: true, relax_column_count: true }) as Record<string, string>[];
+  const headers = records[0] ? Object.keys(records[0]) : [];
+  const map = { ...suggestMapping(headers), ...(mapping || {}) };
+  if (!map.name) throw new Error("Map a name column before importing");
+  const known = existingPhones();
+  const seen = new Set<string>();
+  const rows: PreviewRow[] = records.map((record, index) => {
+    const name = (record[map.name || ""] || "").trim();
+    const phoneRaw = map.phone ? (record[map.phone] || "").trim() : "";
+    const key = phoneKey(phoneRaw);
+    let duplicate = false;
+    let error: string | null = null;
+    if (!name) error = "Missing name";
+    else if (map.phone && phoneRaw && !key) error = "Phone could not be read";
+    else if (key && (known.has(key) || seen.has(key))) duplicate = true;
+    if (key) seen.add(key);
+    return {
+      line: index + 2,
+      name,
+      phone: phoneRaw || null,
+      email: map.email ? (record[map.email] || "").trim() || null : null,
+      city: map.city ? (record[map.city] || "").trim() || null : null,
+      state: map.state ? (record[map.state] || "").trim() || null : null,
+      project: map.project ? (record[map.project] || "").trim() || null : null,
+      notes: map.notes ? (record[map.notes] || "").trim() || null : null,
+      duplicate,
+      error,
+    };
+  });
+  return { headers, mapping: map, rows };
+}
+
+export function commitCsv(text: string, mapping?: ColumnMap): { created: number; skipped: number; duplicates: number; errors: string[] } {
+  const preview = previewCsv(text, mapping);
+  let created = 0;
+  let duplicates = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+  for (const row of preview.rows) {
+    if (row.error) {
+      skipped += 1;
+      errors.push(`Line ${row.line}: ${row.error}`);
+      continue;
+    }
+    if (row.duplicate) {
+      duplicates += 1;
+      continue;
+    }
+    const externalId = `csv-${phoneKey(row.phone) || randomUUID()}`;
+    const description = [row.project, row.notes].filter(Boolean).join("\n");
+    const result = insertNormalizedLead({
+      externalId,
+      customerName: row.name,
+      phone: row.phone,
+      email: row.email,
+      city: row.city,
+      state: row.state,
+      service: row.project,
+      description: description || null,
+      source: "csv",
+      createdAt: nowIso(),
+    });
+    if (result.created) created += 1;
+    else duplicates += 1;
+  }
+  return { created, skipped, duplicates, errors };
+}
+
+export function adminOverview() {
+  const users = listUsers().map((user) => {
+    const counts = db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN stage != 'unclaimed' THEN 1 ELSE 0 END) AS claimed,
+           SUM(CASE WHEN stage = 'sold' THEN 1 ELSE 0 END) AS sold,
+           SUM(CASE WHEN stage = 'lost' THEN 1 ELSE 0 END) AS lost
+         FROM leads WHERE claimed_by = ?`
+      )
+      .get(user.id) as { claimed: number | null; sold: number | null; lost: number | null };
+    const calls = db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM dialer_attempts WHERE user_id = ?").get(user.id) as { n: number };
+    const noAnswers = db
+      .prepare("SELECT COUNT(*) AS n FROM lead_events WHERE user_id = ? AND type = 'no_answer'")
+      .get(user.id) as { n: number };
+    return {
+      ...toPublicUser(user, { includeLine: true }),
+      stats: {
+        claimed: counts.claimed || 0,
+        calls: calls.n || 0,
+        noAnswers: noAnswers.n || 0,
+        sold: counts.sold || 0,
+        lost: counts.lost || 0,
+      },
+    };
+  });
+  const unclaimed = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
+  return { users, unclaimed: unclaimed.n, templates: listTemplates() };
+}
+
+export function reassignLead(leadId: string, toUserId: string | null, actorId: string): { ok: true } | { ok: false; error: string; status: number } {
+  const lead = db.prepare("SELECT id, stage FROM leads WHERE id = ?").get(leadId) as { id: string; stage: string } | undefined;
+  if (!lead) return { ok: false, error: "Lead not found", status: 404 };
+  const ts = nowIso();
+  if (!toUserId) {
+    db.prepare(
+      `UPDATE leads SET stage = 'unclaimed', claimed_by = NULL, claimed_at = NULL, needs_follow_up = 0,
+         follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
+    ).run(ts, leadId);
+  } else {
+    const user = db.prepare("SELECT id FROM users WHERE id = ?").get(toUserId);
+    if (!user) return { ok: false, error: "That rep does not exist", status: 404 };
+    const stage = lead.stage === "unclaimed" ? "claimed" : lead.stage;
+    db.prepare(
+      `UPDATE leads SET stage = ?, claimed_by = ?, claimed_at = COALESCE(claimed_at, ?), updated_at = ? WHERE id = ?`
+    ).run(stage, toUserId, ts, ts, leadId);
+  }
+  db.prepare(
+    `INSERT INTO lead_events (id, lead_id, user_id, type, note, created_at) VALUES (?, ?, ?, 'reassigned', ?, ?)`
+  ).run(randomUUID(), leadId, actorId, toUserId ? `Reassigned to ${toUserId}` : "Returned to New Leads", ts);
+  return { ok: true };
+}
+
+export function adminSetStatus(userId: string, status: UserStatus) {
+  return setUserStatus(userId, status);
+}
+
+export function adminSetRole(userId: string, role: "admin" | "rep") {
+  return setUserRole(userId, role);
+}
+
+export function adminSetPassword(userId: string, password: string) {
+  return setUserPassword(userId, password);
+}
+
+export function adminSetInvite(code: string, actorId: string) {
+  if (code.trim().length < 6) throw new Error("Invite code must be at least 6 characters");
+  setInviteCode(code.trim(), actorId);
+}
+
+export function adminSaveTemplate(key: string, body: string, actorId: string) {
+  updateTemplate(key, body, actorId);
+}
+
+export function listAllLeads(limit = 500) {
+  return db
+    .prepare(
+      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, updated_at
+       FROM leads ORDER BY updated_at DESC LIMIT ?`
+    )
+    .all(Math.min(limit, 2000)) as Array<Record<string, unknown>>;
+}

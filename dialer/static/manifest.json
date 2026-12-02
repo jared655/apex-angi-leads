@@ -1,0 +1,12 @@
+{
+  "name": "Apex Dialer",
+  "short_name": "Apex Dialer",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c1222",
+  "theme_color": "#0c1222",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

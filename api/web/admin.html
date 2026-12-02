@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>APEX admin desk</title>
+  <style>
+    :root { --navy: #102033; --paper: #f3efe6; --brass: #a68445; --line: #ddd4c4; --danger: #8c2f2f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Avenir Next", "Segoe UI", sans-serif; background: var(--paper); color: var(--navy); }
+    header { background: var(--navy); color: var(--paper); padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; }
+    header p { margin: 0; letter-spacing: .14em; font-size: 12px; color: var(--brass); }
+    main { padding: 18px; display: grid; gap: 16px; }
+    section { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+    h2 { margin: 0 0 10px; font-size: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    button, select, input, textarea { font: inherit; }
+    button { background: var(--navy); color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+    button.ghost { background: transparent; color: var(--navy); border: 1px solid var(--line); }
+    button.danger { background: var(--danger); }
+    input, select, textarea { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); margin: 4px 0 8px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+    .stat { background: var(--paper); border-radius: 10px; padding: 10px; }
+    .stat b { display: block; font-size: 22px; }
+    .hidden { display: none; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    #login { max-width: 420px; margin: 10vh auto; }
+    .muted { color: #667; font-size: 13px; }
+    #msg { min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <p>APEX DRAFTING</p>
+      <strong>Admin desk</strong>
+    </div>
+    <button class="ghost" id="logout" type="button">Sign out</button>
+  </header>
+  <main>
+    <section id="login">
+      <h2>Admin sign in</h2>
+      <p class="muted">Ash, Jared, and Reuben. This page is not linked from the public site.</p>
+      <label>Quo number, name, or email</label>
+      <input id="ident" autocomplete="username" />
+      <label>Password</label>
+      <input id="pass" type="password" autocomplete="current-password" />
+      <button id="signin" type="button">Sign in</button>
+      <p id="login-error"></p>
+    </section>
+    <div id="app" class="hidden">
+      <p id="msg" class="muted"></p>
+      <section>
+        <h2>Reps</h2>
+        <div id="reps"></div>
+      </section>
+      <section>
+        <h2>Invite code</h2>
+        <p class="muted">The current code is stored as a hash. Setting a new one replaces it. Default until changed is apex123, and signup stays off until MULTIUSER_ONBOARDING=1.</p>
+        <div class="row">
+          <input id="invite" placeholder="New invite code" style="max-width: 240px" />
+          <button id="save-invite" type="button">Save invite code</button>
+        </div>
+      </section>
+      <section id="invite-employee">
+        <h2>Invite employee</h2>
+        <p class="muted">Texts a private download link from your Quo line. Android gets an expiring APK page. iPhone gets the TestFlight link. Nothing is listed on the App Store or Play Store.</p>
+        <label>Employee name</label>
+        <input id="inv-name" placeholder="Sam Demo" />
+        <label>Personal cell</label>
+        <input id="inv-phone" placeholder="801-555-0190" />
+        <label>Phone</label>
+        <select id="inv-type">
+          <option value="android">Android (Samsung APK)</option>
+          <option value="iphone">iPhone (TestFlight)</option>
+        </select>
+        <button id="inv-send" type="button">Send app link</button>
+        <h3>Sent invites</h3>
+        <table>
+          <thead><tr><th>Name</th><th>Cell</th><th>Phone</th><th>Status</th><th></th></tr></thead>
+          <tbody id="inv-log"></tbody>
+        </table>
+        <h3>Build links</h3>
+        <label>Android APK URL</label>
+        <input id="apk-url" placeholder="https://...apk" />
+        <label>Android version</label>
+        <input id="apk-version" placeholder="1.1.0" />
+        <label>TestFlight invite URL</label>
+        <input id="tf-url" placeholder="https://testflight.apple.com/join/..." />
+        <button id="save-dist" class="ghost" type="button">Save build links</button>
+      </section>
+      <section id="templates-section">
+        <h2>Text templates</h2>
+        <p class="muted">{first} is the client. {rep} is the rep's first name. The app-invite template uses {name}, {link}, and {code}.</p>
+        <div id="templates"></div>
+      </section>
+      <section id="leads-section">
+        <h2 id="pipeline-label">All leads</h2>
+        <div class="row" style="margin-bottom: 8px">
+          <button id="show-all" class="ghost" type="button">Show every lead</button>
+          <select id="reassign-user"></select>
+          <button id="reassign" type="button">Reassign selected</button>
+          <button id="release" class="ghost" type="button">Return selected to New Leads</button>
+        </div>
+        <table>
+          <thead><tr><th></th><th>Name</th><th>State</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
+          <tbody id="leads"></tbody>
+        </table>
+      </section>
+      <section>
+        <h2>Upload a lead list</h2>
+        <p class="muted">CSV with a name column. Map phone, email, city, state, project, and notes. Duplicates match an existing phone and stay out of New Leads.</p>
+        <input id="file" type="file" accept=".csv,text/csv" />
+        <div id="map"></div>
+        <button id="preview" type="button">Preview</button>
+        <button id="commit" class="ghost" type="button">Push new rows into New Leads</button>
+        <div id="preview-out"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const tokenKey = "apex-admin-token";
+    let csvText = "";
+    let mapping = {};
+    let headers = [];
+    const $ = (id) => document.getElementById(id);
+    function authHeaders() {
+      return { authorization: "Bearer " + localStorage.getItem(tokenKey), "content-type": "application/json" };
+    }
+    async function api(path, opts = {}) {
+      const res = await fetch("/api" + path, { ...opts, headers: { ...authHeaders(), ...(opts.headers || {}) } });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { localStorage.removeItem(tokenKey); showLogin(); }
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+    function showLogin() {
+      $("login").classList.remove("hidden");
+      $("app").classList.add("hidden");
+      $("logout").classList.add("hidden");
+    }
+    function showApp() {
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      $("logout").classList.remove("hidden");
+    }
+    $("logout").onclick = () => { localStorage.removeItem(tokenKey); showLogin(); };
+    $("signin").onclick = async () => {
+      $("login-error").textContent = "";
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ identifier: $("ident").value, password: $("pass").value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { $("login-error").textContent = data.error || "Could not sign in"; return; }
+      if (data.user?.role !== "admin") { $("login-error").textContent = "This desk is for admins."; return; }
+      localStorage.setItem(tokenKey, data.token);
+      showApp();
+      load();
+    };
+    function stat(label, n) { return `<div class="stat"><b>${n}</b>${label}</div>`; }
+    let allLeads = [];
+    let leadOwners = {};
+    let pipelineUserId = "";
+    async function load() {
+      const overview = await api("/admin/overview");
+      const leads = await api("/admin/leads");
+      allLeads = leads.leads;
+      leadOwners = Object.fromEntries(overview.users.map((user) => [user.id, user.displayName]));
+      $("reps").innerHTML = overview.users.map((user) => `
+        <article style="margin-bottom:14px">
+          <strong>${user.displayName}</strong> · ${user.role} · ${user.status} · ${user.quoNumber || "no Quo line"}
+          <div class="grid">
+            ${stat("Claimed", user.stats.claimed)}
+            ${stat("Calls", user.stats.calls)}
+            ${stat("No answers", user.stats.noAnswers)}
+            ${stat("Sold", user.stats.sold)}
+            ${stat("Lost", user.stats.lost)}
+          </div>
+          <div class="row">
+            <button class="ghost" data-act="pipeline" data-id="${user.id}" data-name="${user.displayName}">Pipeline</button>
+            <button class="ghost" data-act="active" data-id="${user.id}">Approve</button>
+            <button class="danger" data-act="disabled" data-id="${user.id}">Deactivate</button>
+            <button class="ghost" data-act="admin" data-id="${user.id}">Make admin</button>
+            <button class="ghost" data-act="rep" data-id="${user.id}">Make rep</button>
+          </div>
+        </article>`).join("") + `<p class="muted">${overview.unclaimed} leads in New Leads.</p>`;
+      $("reps").querySelectorAll("button").forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.dataset.id;
+          if (btn.dataset.act === "pipeline") {
+            pipelineUserId = id;
+            $("pipeline-label").textContent = btn.dataset.name + "'s pipeline";
+            renderLeads();
+            $("leads-section").scrollIntoView({ block: "start" });
+            return;
+          }
+          if (btn.dataset.act === "active" || btn.dataset.act === "disabled") {
+            await api("/admin/users/" + id + "/status", { method: "POST", body: JSON.stringify({ status: btn.dataset.act }) });
+          } else {
+            await api("/admin/users/" + id + "/role", { method: "POST", body: JSON.stringify({ role: btn.dataset.act }) });
+          }
+          $("msg").textContent = "Updated " + id;
+          load();
+        };
+      });
+      $("templates").innerHTML = overview.templates.map((tpl) => `
+        <label>${tpl.key}</label>
+        <textarea data-key="${tpl.key}" rows="3">${tpl.body}</textarea>
+        <button data-save="${tpl.key}" type="button">Save ${tpl.key}</button>`).join("");
+      $("templates").querySelectorAll("button").forEach((btn) => {
+        btn.onclick = async () => {
+          const key = btn.dataset.save;
+          const body = $("templates").querySelector(`textarea[data-key="${key}"]`).value;
+          await api("/admin/templates/" + key, { method: "PUT", body: JSON.stringify({ body }) });
+          $("msg").textContent = "Saved " + key;
+        };
+      });
+      const users = overview.users;
+      $("reassign-user").innerHTML = users.map((user) => `<option value="${user.id}">${user.displayName}</option>`).join("");
+      renderLeads();
+    }
+    function renderLeads() {
+      const rows = pipelineUserId ? allLeads.filter((lead) => lead.claimed_by === pipelineUserId) : allLeads;
+      $("leads").innerHTML = rows.map((lead) => `
+        <tr>
+          <td><input type="checkbox" value="${lead.id}" /></td>
+          <td>${lead.customer_name}</td>
+          <td>${lead.state || ""}</td>
+          <td>${lead.stage}${lead.needs_follow_up ? " · follow up" : ""}</td>
+          <td>${leadOwners[lead.claimed_by] || "—"}</td>
+          <td>${lead.follow_up_date || ""}</td>
+        </tr>`).join("") || `<tr><td colspan="6">No leads in this pipeline.</td></tr>`;
+    }
+    $("show-all").onclick = () => {
+      pipelineUserId = "";
+      $("pipeline-label").textContent = "All leads";
+      renderLeads();
+    };
+    function selectedIds() {
+      return [...document.querySelectorAll("#leads input:checked")].map((box) => box.value);
+    }
+    $("reassign").onclick = async () => {
+      const userId = $("reassign-user").value;
+      for (const id of selectedIds()) await api("/admin/leads/" + id + "/reassign", { method: "POST", body: JSON.stringify({ userId }) });
+      $("msg").textContent = "Reassigned.";
+      load();
+    };
+    $("release").onclick = async () => {
+      for (const id of selectedIds()) await api("/admin/leads/" + id + "/reassign", { method: "POST", body: JSON.stringify({ userId: null }) });
+      $("msg").textContent = "Returned to New Leads.";
+      load();
+    };
+    async function loadInvites() {
+      const data = await api("/admin/app-invites");
+      $("apk-url").value = data.androidApkUrl || "";
+      $("apk-version").value = data.androidApkVersion || "";
+      $("tf-url").value = data.testflightUrl || "";
+      $("inv-log").innerHTML = data.invites.map((row) => `
+        <tr>
+          <td>${row.name}</td>
+          <td>${row.phone}</td>
+          <td>${row.phone_type}</td>
+          <td>${row.status}<div class="muted">${row.detail || ""}</div></td>
+          <td><button class="ghost" data-resend="${row.id}" type="button">Resend</button></td>
+        </tr>`).join("") || `<tr><td colspan="5">No invites yet.</td></tr>`;
+      $("inv-log").querySelectorAll("button").forEach((btn) => {
+        btn.onclick = async () => {
+          await api("/admin/app-invites/" + btn.dataset.resend + "/resend", { method: "POST", body: "{}" });
+          $("msg").textContent = "Resent. Quo stays mocked in this local desk, so no real text went out.";
+          loadInvites();
+        };
+      });
+    }
+    $("inv-send").onclick = async () => {
+      const data = await api("/admin/app-invites", {
+        method: "POST",
+        body: JSON.stringify({ name: $("inv-name").value, phone: $("inv-phone").value, phoneType: $("inv-type").value }),
+      });
+      $("msg").textContent = data.invite.status === "sent" ? "Text sent." : (data.invite.detail || "Logged.");
+      $("inv-name").value = "";
+      $("inv-phone").value = "";
+      loadInvites();
+    };
+    $("save-dist").onclick = async () => {
+      await api("/admin/app-distribution", {
+        method: "PUT",
+        body: JSON.stringify({ androidApkUrl: $("apk-url").value, androidApkVersion: $("apk-version").value, testflightUrl: $("tf-url").value }),
+      });
+      $("msg").textContent = "Build links saved.";
+    };
+    const origLoad = load;
+    load = async function () { await origLoad(); await loadInvites(); };
+    $("save-invite").onclick = async () => {
+      await api("/admin/invite-code", { method: "POST", body: JSON.stringify({ code: $("invite").value }) });
+      $("invite").value = "";
+      $("msg").textContent = "Invite code updated. The old code no longer works.";
+    };
+    $("file").onchange = async (event) => {
+      csvText = await event.target.files[0].text();
+    };
+    function mapFields() {
+      const out = {};
+      document.querySelectorAll("#map select").forEach((sel) => { if (sel.value) out[sel.dataset.field] = sel.value; });
+      return out;
+    }
+    $("preview").onclick = async () => {
+      const data = await api("/admin/import/preview", { method: "POST", body: JSON.stringify({ csv: csvText, mapping }) });
+      headers = data.headers;
+      mapping = data.mapping;
+      const fields = ["name", "phone", "email", "city", "state", "project", "notes"];
+      $("map").innerHTML = fields.map((field) => `<label>${field}<select data-field="${field}"><option value="">—</option>${headers.map((h) => `<option ${data.mapping[field] === h ? "selected" : ""}>${h}</option>`).join("")}</select></label>`).join("");
+      const dupes = data.rows.filter((row) => row.duplicate).length;
+      const bad = data.rows.filter((row) => row.error).length;
+      $("preview-out").innerHTML = `<p>${data.rows.length} rows · ${dupes} already in the system · ${bad} need a fix.</p>` +
+        data.rows.slice(0, 12).map((row) => `<div>${row.name} · ${row.state || ""} · ${row.phone || "no phone"} ${row.duplicate ? "· duplicate" : ""} ${row.error || ""}</div>`).join("");
+    };
+    $("commit").onclick = async () => {
+      const result = await api("/admin/import/commit", { method: "POST", body: JSON.stringify({ csv: csvText, mapping: mapFields() }) });
+      $("msg").textContent = `Created ${result.created}. Skipped ${result.duplicates} duplicates.`;
+      load();
+    };
+    if (localStorage.getItem(tokenKey)) { showApp(); load().catch(() => showLogin()); } else showLogin();
+  </script>
+</body>
+</html>

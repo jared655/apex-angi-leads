@@ -11,7 +11,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.apexdrafting.leads",
       "infoPlist": {
-        "NSUserNotificationsUsageDescription": "APEX Drafting notifies Jared and Reuben when a new Angi lead arrives."
+        "NSUserNotificationsUsageDescription": "APEX Drafting notifies you when a new lead arrives.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -50,6 +51,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "privacyPolicyUrl": "https://apex-angi-leads-api.fly.dev/privacy",
+      "accountDeletionUrl": "https://apex-angi-leads-api.fly.dev/account/delete",
+      "distribution": "private"
     }
   }
 }

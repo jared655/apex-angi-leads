@@ -1,0 +1,40 @@
+{
+  "name": "apex-drafting-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cross-env NODE_OPTIONS=--experimental-sqlite tsx watch src/index.ts",
+    "start": "cross-env NODE_OPTIONS=--experimental-sqlite tsx src/index.ts",
+    "seed": "cross-env NODE_OPTIONS=--experimental-sqlite tsx src/seed.ts",
+    "test": "cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/claim.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/intakeEmail.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/email.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/grokDraft.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/followUpSms.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/notionSalesRep.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/leadParser.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/smsGuard.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/websiteLeads.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/icText.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/angiRows.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/dialerState.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/firstContactSms.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/multiuser.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/appInvite.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.6",
+    "bcryptjs": "^3.0.2",
+    "cheerio": "^1.1.2",
+    "csv-parse": "^6.1.0",
+    "dotenv": "^17.2.3",
+    "expo-server-sdk": "^4.0.0",
+    "hono": "^4.10.3",
+    "http-proxy": "^1.18.1",
+    "imapflow": "^2.12.1",
+    "jsonwebtoken": "^9.0.2",
+    "mailparser": "^3.14.5",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^10.0.10",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/http-proxy": "^1.17.16",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^24.6.1",
+    "@types/node-cron": "^3.0.11",
+    "@types/nodemailer": "^8.0.2",
+    "cross-env": "^10.1.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

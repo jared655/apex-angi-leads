@@ -8,7 +8,10 @@ import { useAuth } from "./AuthContext";
 type LeadsState = {
   unclaimed: Lead[];
   mine: Lead[];
+  noAnswer: Lead[];
   archive: Lead[];
+  callsTodayIds: string[];
+  followUpNoAnswers: Record<string, number>;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -17,6 +20,7 @@ type LeadsState = {
   refresh: () => Promise<void>;
   claim: (id: string) => Promise<Lead>;
   followUp: (id: string, note?: string) => Promise<Lead>;
+  callOutcome: (id: string, body: { action: string; note?: string; date?: string }) => Promise<{ lead: Lead; sms?: { status: string; detail: string }; action: string; autoLost?: boolean; followUpDate?: string | null; followUpNoAnswerCount?: number }>;
   sold: (id: string, note?: string) => Promise<Lead>;
   lost: (id: string, note?: string) => Promise<Lead>;
   addNote: (id: string, note: string) => Promise<Lead>;
@@ -30,7 +34,10 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [unclaimed, setUnclaimed] = useState<Lead[]>([]);
   const [mine, setMine] = useState<Lead[]>([]);
+  const [noAnswer, setNoAnswer] = useState<Lead[]>([]);
   const [archive, setArchive] = useState<Lead[]>([]);
+  const [callsTodayIds, setCallsTodayIds] = useState<string[]>([]);
+  const [followUpNoAnswers, setFollowUpNoAnswers] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,15 +49,22 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     if (!user) return;
     setRefreshing(true);
     try {
-      const [inbox, pipeline, done, state] = await Promise.all([
+      const [inbox, pipeline, missed, done, dialer, state] = await Promise.all([
         api<{ leads: Lead[] }>("/leads/unclaimed"),
         api<{ leads: Lead[] }>("/leads/mine"),
+        api<{ leads: Lead[] }>("/leads/no-answer"),
         api<{ leads: Lead[] }>("/leads/archive"),
+        api<{ callsToday?: { members?: Record<string, { leadId: string }> }; followupNoAnswers?: Record<string, { count: number }> }>("/dialer/state"),
         api<{ revision: number }>("/leads/sync-state"),
       ]);
       setUnclaimed(inbox.leads);
       setMine(pipeline.leads);
+      setNoAnswer(missed.leads);
       setArchive(done.leads);
+      setCallsTodayIds(Object.keys(dialer.callsToday?.members || {}));
+      const counts: Record<string, number> = {};
+      for (const [id, row] of Object.entries(dialer.followupNoAnswers || {})) counts[id] = row.count;
+      setFollowUpNoAnswers(counts);
       revision.current = state.revision;
       inboxCount.current = inbox.leads.length;
       setError(null);
@@ -66,7 +80,10 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     if (!user) {
       setUnclaimed([]);
       setMine([]);
+      setNoAnswer([]);
       setArchive([]);
+      setCallsTodayIds([]);
+      setFollowUpNoAnswers({});
       return;
     }
     setLoading(true);
@@ -132,6 +149,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     });
     setUnclaimed((list) => (lead.stage === "unclaimed" ? upsert(swap(list), lead) : list.filter((item) => item.id !== lead.id)));
     setMine((list) => (lead.stage === "claimed" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
+    setNoAnswer((list) => (lead.stage === "no_answer" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
     setArchive((list) =>
       lead.stage === "sold" || lead.stage === "lost"
         ? upsert(list.filter((item) => item.id !== lead.id), lead)
@@ -153,6 +171,16 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     replaceLead(data.lead);
     return data.lead;
   }, [replaceLead]);
+
+  const callOutcome = useCallback(async (id: string, body: { action: string; note?: string; date?: string }) => {
+    const data = await api<{ lead: Lead; sms?: { status: string; detail: string }; action: string; autoLost?: boolean; followUpDate?: string | null; followUpNoAnswerCount?: number }>(`/leads/${id}/call-outcome`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    replaceLead(data.lead);
+    await refresh();
+    return data;
+  }, [replaceLead, refresh]);
 
   const sold = useCallback(async (id: string, note?: string) => {
     const data = await api<{ lead: Lead }>(`/leads/${id}/sold`, {
@@ -182,8 +210,8 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   }, [replaceLead]);
 
   const getLead = useCallback(
-    (id: string) => [...unclaimed, ...mine, ...archive].find((lead) => lead.id === id),
-    [unclaimed, mine, archive]
+    (id: string) => [...unclaimed, ...mine, ...noAnswer, ...archive].find((lead) => lead.id === id),
+    [unclaimed, mine, noAnswer, archive]
   );
 
   const loadLead = useCallback(async (id: string) => {
@@ -196,7 +224,10 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     () => ({
       unclaimed,
       mine,
+      noAnswer,
       archive,
+      callsTodayIds,
+      followUpNoAnswers,
       loading,
       refreshing,
       error,
@@ -205,13 +236,14 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       refresh,
       claim,
       followUp,
+      callOutcome,
       sold,
       lost,
       addNote,
       getLead,
       loadLead,
     }),
-    [unclaimed, mine, archive, loading, refreshing, error, banner, refresh, claim, followUp, sold, lost, addNote, getLead, loadLead]
+    [unclaimed, mine, noAnswer, archive, callsTodayIds, followUpNoAnswers, loading, refreshing, error, banner, refresh, claim, followUp, callOutcome, sold, lost, addNote, getLead, loadLead]
   );
 
   return <LeadsContext.Provider value={value}>{children}</LeadsContext.Provider>;

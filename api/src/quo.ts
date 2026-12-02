@@ -57,6 +57,38 @@ export function fromNumberForUser(userId: string): string | null {
   return null;
 }
 
+/**
+ * First-contact text (first time we reach out and land on Didn't Answer / voicemail).
+ * Uses the lead's first name; falls back to "Hi there," when the name is missing or
+ * is clearly not a person's first name (blank, initials, a business, "Unknown").
+ */
+export function firstNameForText(customerName: string | null | undefined): string {
+  const raw = (customerName || "").trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  // "Smith, John" -> John
+  const word = raw.includes(",") ? raw.split(",")[1]!.trim().split(" ")[0]! : raw.split(" ")[0]!;
+  const cleaned = word.replace(/[^A-Za-z'’\-]/g, "");
+  if (cleaned.length < 2) return "";
+  if (/^(unknown|n\/a|na|none|customer|homeowner|client|test|mr|mrs|ms|miss|dr)$/i.test(cleaned)) return "";
+  if (/\b(llc|inc|corp|co|company|properties|homes|construction|builders|group|ltd)\b\.?/i.test(raw)) return "";
+  // JOHN / john -> John, keep McDonald-style mixed case as typed
+  if (cleaned === cleaned.toUpperCase() || cleaned === cleaned.toLowerCase()) {
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+  }
+  return cleaned;
+}
+
+/** Wording is Jared's to approve (option B); keep it in one place. */
+export const FIRST_CONTACT_TEMPLATE =
+  "Hi {first}, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
+
+export function firstContactMessageBody(customerName: string | null | undefined): string {
+  const first = firstNameForText(customerName) || "there";
+  const override = process.env.QUO_FIRST_CONTACT_MESSAGE?.trim();
+  const template = override || FIRST_CONTACT_TEMPLATE;
+  return template.replaceAll("{first}", first).replaceAll("{name}", first);
+}
+
 function buildMessageBody(customerName: string | null | undefined): string {
   const template = process.env.QUO_NO_ANSWER_MESSAGE || DEFAULT_NO_ANSWER_MESSAGE;
   if (!template.includes("{name}")) return template;
@@ -122,6 +154,8 @@ export async function trySendNoAnswerSms(opts: {
   userId: string;
   phone: string | null | undefined;
   customerName: string | null | undefined;
+  /** True the first time we reach out to this lead: send the named, friendlier text. */
+  firstContact?: boolean;
 }): Promise<SmsResult> {
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) {
@@ -144,7 +178,9 @@ export async function trySendNoAnswerSms(opts: {
     };
   }
 
-  const content = buildMessageBody(opts.customerName);
+  const content = opts.firstContact
+    ? firstContactMessageBody(opts.customerName)
+    : buildMessageBody(opts.customerName);
   const result = await sendQuoSms({ from, to, content });
   if (result.ok) {
     return { status: "sent", detail: `SMS sent from ${from} to ${to}` };

@@ -1,0 +1,248 @@
+--- /workspace/apex-api-deploy/src/quo.ts	2026-12-01 03:20:33.326645522 -0700
++++ src/quo.ts	2026-12-02 11:06:04.453295913 -0700
+@@ -57,6 +57,38 @@
+   return null;
+ }
+ 
++/**
++ * First-contact text (first time we reach out and land on Didn't Answer / voicemail).
++ * Uses the lead's first name; falls back to "Hi there," when the name is missing or
++ * is clearly not a person's first name (blank, initials, a business, "Unknown").
++ */
++export function firstNameForText(customerName: string | null | undefined): string {
++  const raw = (customerName || "").trim().replace(/\s+/g, " ");
++  if (!raw) return "";
++  // "Smith, John" -> John
++  const word = raw.includes(",") ? raw.split(",")[1]!.trim().split(" ")[0]! : raw.split(" ")[0]!;
++  const cleaned = word.replace(/[^A-Za-z'’\-]/g, "");
++  if (cleaned.length < 2) return "";
++  if (/^(unknown|n\/a|na|none|customer|homeowner|client|test|mr|mrs|ms|miss|dr)$/i.test(cleaned)) return "";
++  if (/\b(llc|inc|corp|co|company|properties|homes|construction|builders|group|ltd)\b\.?/i.test(raw)) return "";
++  // JOHN / john -> John, keep McDonald-style mixed case as typed
++  if (cleaned === cleaned.toUpperCase() || cleaned === cleaned.toLowerCase()) {
++    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
++  }
++  return cleaned;
++}
++
++/** Wording is Jared's to approve (option B); keep it in one place. */
++export const FIRST_CONTACT_TEMPLATE =
++  "Hi {first}, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
++
++export function firstContactMessageBody(customerName: string | null | undefined): string {
++  const first = firstNameForText(customerName) || "there";
++  const override = process.env.QUO_FIRST_CONTACT_MESSAGE?.trim();
++  const template = override || FIRST_CONTACT_TEMPLATE;
++  return template.replaceAll("{first}", first).replaceAll("{name}", first);
++}
++
+ function buildMessageBody(customerName: string | null | undefined): string {
+   const template = process.env.QUO_NO_ANSWER_MESSAGE || DEFAULT_NO_ANSWER_MESSAGE;
+   if (!template.includes("{name}")) return template;
+@@ -122,6 +154,8 @@
+   userId: string;
+   phone: string | null | undefined;
+   customerName: string | null | undefined;
++  /** True the first time we reach out to this lead: send the named, friendlier text. */
++  firstContact?: boolean;
+ }): Promise<SmsResult> {
+   const apiKey = process.env.QUO_API_KEY?.trim();
+   if (!apiKey) {
+@@ -144,7 +178,9 @@
+     };
+   }
+ 
+-  const content = buildMessageBody(opts.customerName);
++  const content = opts.firstContact
++    ? firstContactMessageBody(opts.customerName)
++    : buildMessageBody(opts.customerName);
+   const result = await sendQuoSms({ from, to, content });
+   if (result.ok) {
+     return { status: "sent", detail: `SMS sent from ${from} to ${to}` };
+--- /workspace/apex-api-deploy/src/leads.ts	2026-12-01 03:21:19.239998629 -0700
++++ src/leads.ts	2026-12-02 10:40:50.933845818 -0700
+@@ -600,6 +600,25 @@
+   return toPublicLead(getLead(leadId)!, userId);
+ }
+ 
++/** Event types that mean we already worked / contacted / texted this lead before. */
++const PRIOR_OUTREACH_EVENTS = new Set([
++  "no_answer",
++  "sms_sent",
++  "follow_up",
++  "follow_up_sms",
++  "back_to_active",
++  "sold",
++  "lost",
++]);
++
++/** True when this lead has no earlier no-answer, outbound text, follow-up, or sold/lost history. */
++export function isFirstOutreach(leadId: string): boolean {
++  const rows = db
++    .prepare("SELECT DISTINCT type FROM lead_events WHERE lead_id = ?")
++    .all(leadId) as Array<{ type: string }>;
++  return !rows.some((r) => PRIOR_OUTREACH_EVENTS.has(r.type));
++}
++
+ export async function markNoAnswer(
+   leadId: string,
+   userId: string,
+@@ -612,6 +631,9 @@
+     return { error: "Only claimed, sold, or lost leads can be marked didn't answer", status: 409 };
+   }
+ 
++  // Decide BEFORE we record this no_answer event, otherwise every lead looks "not first".
++  const firstContact = isFirstOutreach(leadId);
++
+   const ts = nowIso();
+   db.prepare(
+     `UPDATE leads SET stage = 'no_answer', needs_follow_up = 0, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
+@@ -623,10 +645,11 @@
+     userId,
+     phone: lead.phone,
+     customerName: lead.customer_name,
++    firstContact,
+   });
+   const smsEventType =
+     sms.status === "sent" ? "sms_sent" : sms.status === "failed" ? "sms_failed" : "sms_skipped";
+-  addEvent(leadId, smsEventType, userId, sms.detail);
++  addEvent(leadId, smsEventType, userId, firstContact ? `${sms.detail} (first-contact text)` : sms.detail);
+ 
+   bumpSyncRevision();
+   emit({ type: "lead.updated", leadId });
+--- /workspace/apex-api-deploy/package.json	2026-12-01 03:20:13.049702284 -0700
++++ package.json	2026-12-02 10:40:50.937845992 -0700
+@@ -7,7 +7,7 @@
+     "dev": "cross-env NODE_OPTIONS=--experimental-sqlite tsx watch src/index.ts",
+     "start": "cross-env NODE_OPTIONS=--experimental-sqlite tsx src/index.ts",
+     "seed": "cross-env NODE_OPTIONS=--experimental-sqlite tsx src/seed.ts",
+-    "test": "cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/claim.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/intakeEmail.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/email.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/grokDraft.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/followUpSms.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/notionSalesRep.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/leadParser.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/smsGuard.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/websiteLeads.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/icText.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/angiRows.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/dialerState.test.ts"
++    "test": "cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/claim.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/intakeEmail.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/email.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/grokDraft.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/followUpSms.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/notionSalesRep.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/leadParser.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/smsGuard.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/websiteLeads.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/icText.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/automation/angiRows.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/dialerState.test.ts && cross-env NODE_OPTIONS=--experimental-sqlite DATABASE_PATH=:memory: tsx src/firstContactSms.test.ts"
+   },
+   "dependencies": {
+     "@hono/node-server": "^1.19.6",
+--- /dev/null	2026-12-01 01:44:41.906450424 -0700
++++ src/firstContactSms.test.ts	2026-12-02 11:10:06.939875286 -0700
+@@ -0,0 +1,122 @@
++import { claimLead, insertNormalizedLead, markNoAnswer, followUpLead, markActive, isFirstOutreach } from "./leads.ts";
++import { seedUsers } from "./auth.ts";
++import { db } from "./db.ts";
++import { firstContactMessageBody, firstNameForText } from "./quo.ts";
++
++seedUsers();
++function fail(m: string, extra?: unknown): never {
++  console.error("FAIL:", m, extra ?? "");
++  process.exit(1);
++}
++function eq(a: unknown, b: unknown, m: string) {
++  if (a !== b) fail(`${m}: got ${JSON.stringify(a)} expected ${JSON.stringify(b)}`);
++}
++
++// --- first-name + fallback ---
++eq(firstNameForText("Jay Govil"), "Jay", "plain");
++eq(firstNameForText("  MARIO   MARTINEZ "), "Mario", "upper-case");
++eq(firstNameForText("Smith, John"), "John", "last, first");
++eq(firstNameForText("McDonald Ray"), "McDonald", "mixed case kept");
++eq(firstNameForText(""), "", "blank");
++eq(firstNameForText(null), "", "null");
++eq(firstNameForText("J"), "", "initial");
++eq(firstNameForText("Unknown"), "", "unknown");
++eq(firstNameForText("Ace Builders LLC"), "", "business");
++eq(firstNameForText("1234"), "", "digits");
++
++const delete_env = () => { delete process.env.QUO_FIRST_CONTACT_MESSAGE; };
++delete_env();
++const withName = firstContactMessageBody("Jay Govil");
++const noName = firstContactMessageBody("");
++const EXPECTED =
++  "Hi Jay, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
++eq(withName, EXPECTED, "exact option B text with name");
++eq(noName, EXPECTED.replace("Hi Jay,", "Hi there,"), "exact option B text with fallback");
++eq(firstContactMessageBody("Ace Builders LLC").startsWith("Hi there, it's Jared"), true, "business name falls back");
++if (/\{|\}/.test(withName + noName)) fail("unreplaced placeholder");
++if (/Hi ,/.test(noName)) fail("empty-name artifact");
++
++// --- first vs repeat detection through the real markNoAnswer ---
++function newLead(name: string) {
++  const { lead } = insertNormalizedLead({
++    externalId: `fc-${name}-${Math.random()}`,
++    customerName: name,
++    phone: "555-0100",
++    city: "Austin",
++    state: "TX",
++    service: "Remodel",
++    source: "test",
++    createdAt: new Date().toISOString(),
++  });
++  if (!claimLead(lead.id, "user_jared").ok) fail("claim");
++  return lead;
++}
++const a = newLead("Ann Example");
++if (!isFirstOutreach(a.id)) fail("fresh claimed lead should be first outreach");
++const r1 = await markNoAnswer(a.id, "user_jared", "Voicemail (Apex Dialer)");
++if ("error" in r1) fail("first markNoAnswer", r1);
++const ev = db.prepare("SELECT type, note FROM lead_events WHERE lead_id = ? AND type LIKE 'sms_%'").all(a.id) as Array<{ type: string; note: string }>;
++if (!ev.some((e) => /first-contact text/.test(e.note))) fail("first send not tagged first-contact", ev);
++if (isFirstOutreach(a.id)) fail("after no_answer it must not be first anymore");
++
++// repeat path: no_answer -> follow-up -> active -> no_answer again is NOT first
++followUpLead(a.id, "user_jared", "fu", "2099-01-01");
++markActive(a.id, "user_jared", "back");
++const r2 = await markNoAnswer(a.id, "user_jared", "Voicemail again");
++if ("error" in r2) fail("repeat markNoAnswer", r2);
++const ev2 = db.prepare("SELECT note FROM lead_events WHERE lead_id = ? AND type LIKE 'sms_%' ORDER BY created_at").all(a.id) as Array<{ note: string }>;
++if (ev2.length !== 2 || /first-contact/.test(ev2[1]!.note)) fail("repeat attempt must use legacy text path", ev2);
++
++// --- 10 new Active leads in one session: each gets its OWN named text, exactly once ---
++process.env.QUO_API_KEY = "test-key-not-real";
++const sent: Array<{ to: string[]; content: string; from: string }> = [];
++const realFetch = globalThis.fetch;
++globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
++  sent.push(JSON.parse(String(init?.body)));
++  return new Response("{}", { status: 202 });
++}) as typeof fetch;
++
++const names = ["Jay Govil", "MARIO MARTINEZ", "Smith, Susan", "Elijah Sellers", "Priya Patel", "Luis Forero", "Ann-Marie Cole", "Tom O'Neil", "Ace Builders LLC", "Raul Castro"];
++const firsts = ["Jay", "Mario", "Susan", "Elijah", "Priya", "Luis", "Ann-Marie", "Tom", "there", "Raul"];
++const batch = names.map((n, i) => {
++  const { lead } = insertNormalizedLead({
++    externalId: `ten-${i}-${Math.random()}`,
++    customerName: n,
++    phone: `801-555-02${String(i).padStart(2, "0")}`,
++    city: "Austin",
++    state: "TX",
++    service: "Remodel",
++    source: "test",
++    createdAt: new Date().toISOString(),
++  });
++  if (!claimLead(lead.id, "user_jared").ok) fail("claim batch lead");
++  return lead;
++});
++// Half back-to-back, half concurrent, to prove no shared state leaks between leads.
++for (const lead of batch.slice(0, 5)) {
++  const r = await markNoAnswer(lead.id, "user_jared", "Voicemail (Apex Dialer)");
++  if ("error" in r) fail("batch markNoAnswer", r);
++  eq(r.sms.status, "sent", "sms status");
++}
++const rest = await Promise.all(batch.slice(5).map((l) => markNoAnswer(l.id, "user_jared", "Voicemail (Apex Dialer)")));
++for (const r of rest) if ("error" in r || r.sms.status !== "sent") fail("concurrent markNoAnswer", r);
++globalThis.fetch = realFetch;
++
++eq(sent.length, 10, "exactly one text per lead");
++for (let i = 0; i < 10; i++) {
++  const want = `Hi ${firsts[i]}, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.`;
++  const msg = sent.find((m) => m.to[0] === `+18015550${200 + i}`);
++  if (!msg) fail(`no text sent to lead ${i}`);
++  eq(msg.content, want, `lead ${i} (${names[i]}) text`);
++  eq(msg.from, "+14359903556", "sent from Jared's line");
++}
++eq(new Set(sent.map((m) => m.to[0])).size, 10, "ten distinct recipients");
++// A second voicemail on one of them is NOT first contact any more.
++sent.length = 0;
++globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(String(init?.body))); return new Response("{}", { status: 202 }); }) as typeof fetch;
++db.prepare("UPDATE leads SET stage = 'claimed' WHERE id = ?").run(batch[0]!.id);
++await markNoAnswer(batch[0]!.id, "user_jared", "again");
++globalThis.fetch = realFetch;
++if (sent.length !== 1 || /it's Jared with APEX Drafting/.test(sent[0]!.content)) fail("repeat must use the legacy text", sent);
++
++console.log("OK: first-contact text — name/fallback, first-vs-repeat, and 10-lead run");

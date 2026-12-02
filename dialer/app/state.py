@@ -19,6 +19,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from . import config
+from . import hangup as hangupmod
 from . import leads as leadsmod
 from . import quo
 from . import remote_state
@@ -1024,6 +1025,46 @@ class Dialer:
             gen_at_start = getattr(self, "dial_generation", 0)
         if not lid:
             raise RuntimeError("No lead to update.")
+        # Optional hang-up: "This is voicemail" while a Quo call is still live. Fire and forget so
+        # the status change is never delayed or broken by it. Off unless HANGUP_ON_VOICEMAIL=1.
+        if (
+            getattr(config, "HANGUP_ON_VOICEMAIL", False)
+            and not dry_run and not is_view and not is_manual and not is_inbound
+            and (action == "voicemail" or (action in {"no_answer", "no-answer", "didnt_answer"} and (note or "").lower().startswith("voicemail")))
+        ):
+            live_call = self.current_call
+            if live_call and not quo.is_terminal(live_call) and (live_call.get("direction") or "outgoing") == "outgoing":
+                threading.Thread(target=self._hangup_quietly, name="quo-hangup", daemon=True).start()
+        # Follow Up leads (Follow Ups / Calls for Today): a dialed miss ("Didn't Answer" or
+        # "This is voicemail") is a Follow Up No answer, NOT a move to Didn't Answer. The
+        # lead stays in Follow Ups, the visible No answer counter goes up, the callback
+        # moves to the next business day, and no text is sent by this action. Only the
+        # after-call buttons do this; an explicit card "Move to" (manual), a card opened
+        # without calling (view) and an incoming-call update are left exactly as before.
+        if (
+            not is_fu_no_answer
+            and not is_view
+            and not is_manual
+            and not is_inbound
+            and action in {"no_answer", "no-answer", "didnt_answer", "voicemail"}
+            and self._is_follow_up_lead(lead, stage, needs_fu)
+        ):
+            was_voicemail = action == "voicemail" or (note or "").lower().startswith("voicemail")
+            is_fu_no_answer = True
+            action = "follow_up_no_answer"
+            if not follow_up_date:
+                follow_up_date = leadsmod.next_business_day()
+            note = (
+                f"{'Voicemail' if was_voicemail else 'No answer'} (Apex Dialer) — "
+                f"rescheduled to {follow_up_date}"
+            )
+        # Read the strike count BEFORE the Apex call: /no-answer adds a no_answer event, and the
+        # list refresh after it would otherwise make a first miss count as 2 (events + this click).
+        attempts_before = (
+            self.attempt_count(lid)
+            if (action in {"no_answer", "no-answer", "didnt_answer", "voicemail"} and not dry_run and not is_view and not is_inbound and not is_manual)
+            else None
+        )
         # Already on Didn't Answer: calling the API would 409 and may not be needed.
         already = action in {"no_answer", "no-answer", "didnt_answer"} and stage == "no_answer"
         already_active = action in {"active", "claimed", "back_to_active"} and stage == "claimed" and not needs_fu
@@ -1125,8 +1166,8 @@ class Dialer:
         # already had ≥5 before this click. Incoming-call status clicks
         # never increment attempts and never auto-Lost.
         if (action in {"no_answer", "no-answer", "didnt_answer", "voicemail"} and not dry_run and lid and not is_inbound and not is_manual):
-            before = self.attempt_count(lid)
-            after = self.record_attempt(lid, source="dialer")
+            before = attempts_before if attempts_before is not None else self.attempt_count(lid)
+            after = self.record_attempt(lid, source="dialer", base=before)
             result = dict(result or {})
             result["attempts"] = after
             result["attemptLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 5)
@@ -1374,6 +1415,21 @@ class Dialer:
         self._store_card_cache(lead_id, card)
         return {"lead": pub, "card": card, "bucket": bucket, "bucketLabel": label, "limited": False, "readOnly": readonly}
 
+    def _hangup_quietly(self) -> None:
+        try:
+            res = hangupmod.hangup_active_call()
+            log.info("voicemail hang-up: %s", res.get("reason"))
+        except Exception:
+            log.exception("voicemail hang-up")
+
+    @staticmethod
+    def _is_follow_up_lead(lead: dict | None, stage: str | None, needs_fu: bool) -> bool:
+        """True for leads in Follow Ups / Calls for Today (not New, Active or Didn't Answer)."""
+        if (stage or "") == "no_answer":
+            return False
+        bucket = (lead or {}).get("listName")
+        return bool(needs_fu) or bucket in {"follow_ups", CALLS_TODAY}
+
     def _never_text_block(self, lead: dict | None, raw: dict | None) -> dict | None:
         """Refuse /no-answer (which always texts) for the standing never-text list."""
         combined = {**(raw or {}), **(lead or {})}
@@ -1459,10 +1515,12 @@ class Dialer:
             )
         return 0
 
-    def record_attempt(self, lead_id: str, *, source: str = "dialer") -> int:
-        """Increment the local no-answer attempt count by one from the current displayed count."""
+    def record_attempt(self, lead_id: str, *, source: str = "dialer", base: int | None = None) -> int:
+        """Increment the local no-answer attempt count by one from the current displayed count.
+
+        `base` is the count read before this click's Apex call (see apply_status)."""
         now = datetime.now(timezone.utc).isoformat()
-        current = self.attempt_count(lead_id)
+        current = self.attempt_count(lead_id) if base is None else int(base)
         nxt = current + 1
         with self._conn() as c:
             c.execute(

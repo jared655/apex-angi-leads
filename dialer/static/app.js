@@ -536,8 +536,15 @@
         body: JSON.stringify(body),
       });
       let msg = "Updated in the Apex app.";
-      if (action === "no_answer") msg = isManual ? "Moved to Didn't Answer in the Apex app. The usual Didn't Answer text was sent." : "Moved to Didn't Answer — same as on the phone app.";
-      else if (action === "follow_up_no_answer") {
+      /* A dialed Didn't Answer / Voicemail on a Follow Up lead is turned into a Follow Up
+         No answer by the server; show the matching message. */
+      const effAction = (action === "no_answer" && state && state.statusResult && state.statusResult.action === "follow_up_no_answer") ? "follow_up_no_answer" : action;
+      if (effAction === "no_answer") {
+        const sms = (state && state.statusResult && state.statusResult.sms) || null;
+        const smsNote = !sms ? "" : sms.status === "sent" ? " Text sent." : sms.status === "failed" ? " The text failed to send." : " No text was sent.";
+        msg = (isManual ? "Moved to Didn't Answer in the Apex app." : "Moved to Didn't Answer — same as on the phone app.") + smsNote;
+      }
+      else if (effAction === "follow_up_no_answer") {
         const res = (state && state.statusResult) || {};
         const n = res.followUpNoAnswerCount;
         const d = res.followUpDate || (extra && extra.date) || "the next business day";
@@ -1366,7 +1373,7 @@
       btn.textContent = "Confirm — No answer"; btn.className = "btn btn-status-na";
     } else if (action === "voicemail") {
       title.textContent = "Mark " + name + " as Voicemail (Didn't Answer)?";
-      sub.textContent = "This moves them to Didn't Answer with a Voicemail note and sends the usual Didn't Answer text to " + name + "." + none;
+      sub.textContent = "This moves them to Didn't Answer with a Voicemail note and texts " + name + ". If it's our first time reaching out, they get the friendly first-contact text with their name." + none;
       btn.textContent = "Confirm — Voicemail"; btn.className = "btn btn-status-na";
     } else {
       title.textContent = "Move " + name + " to Didn't Answer?";

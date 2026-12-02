@@ -600,6 +600,25 @@ export function markLost(leadId: string, userId: string, note?: string): LeadPub
   return toPublicLead(getLead(leadId)!, userId);
 }
 
+/** Event types that mean we already worked / contacted / texted this lead before. */
+const PRIOR_OUTREACH_EVENTS = new Set([
+  "no_answer",
+  "sms_sent",
+  "follow_up",
+  "follow_up_sms",
+  "back_to_active",
+  "sold",
+  "lost",
+]);
+
+/** True when this lead has no earlier no-answer, outbound text, follow-up, or sold/lost history. */
+export function isFirstOutreach(leadId: string): boolean {
+  const rows = db
+    .prepare("SELECT DISTINCT type FROM lead_events WHERE lead_id = ?")
+    .all(leadId) as Array<{ type: string }>;
+  return !rows.some((r) => PRIOR_OUTREACH_EVENTS.has(r.type));
+}
+
 export async function markNoAnswer(
   leadId: string,
   userId: string,
@@ -612,6 +631,9 @@ export async function markNoAnswer(
     return { error: "Only claimed, sold, or lost leads can be marked didn't answer", status: 409 };
   }
 
+  // Decide BEFORE we record this no_answer event, otherwise every lead looks "not first".
+  const firstContact = isFirstOutreach(leadId);
+
   const ts = nowIso();
   db.prepare(
     `UPDATE leads SET stage = 'no_answer', needs_follow_up = 0, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
@@ -623,10 +645,11 @@ export async function markNoAnswer(
     userId,
     phone: lead.phone,
     customerName: lead.customer_name,
+    firstContact,
   });
   const smsEventType =
     sms.status === "sent" ? "sms_sent" : sms.status === "failed" ? "sms_failed" : "sms_skipped";
-  addEvent(leadId, smsEventType, userId, sms.detail);
+  addEvent(leadId, smsEventType, userId, firstContact ? `${sms.detail} (first-contact text)` : sms.detail);
 
   bumpSyncRevision();
   emit({ type: "lead.updated", leadId });

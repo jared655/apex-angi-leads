@@ -132,6 +132,16 @@ MOUNTAIN = "America/Denver"
 # After this many no-answer / voicemail attempts, auto-move the lead to Lost (no SMS).
 NO_ANSWER_LOST_AFTER = 5
 
+# Optional: when Jared presses "This is voicemail", send the Quo desktop app's hang-up
+# shortcut to end the call (Windows only; see app/hangup.py). OFF unless turned on in .env.
+HANGUP_ON_VOICEMAIL = _b("HANGUP_ON_VOICEMAIL", False)
+# Quo's documented hang-up shortcut is Shift+Cmd+H on Mac; the Windows equivalent is assumed
+# to be Ctrl+Shift+H. Verify in Quo's call window tooltip before enabling.
+HANGUP_HOTKEY = _s("HANGUP_HOTKEY", "ctrl+shift+h")
+HANGUP_QUO_PROCESSES = [x.strip() for x in _s("HANGUP_QUO_PROCESSES", "Quo.exe,OpenPhone.exe").split(",") if x.strip()]
+# Never steal focus from these apps (e.g. OBS while streaming).
+HANGUP_SKIP_IF_FOREGROUND = [x.strip() for x in _s("HANGUP_SKIP_IF_FOREGROUND", "obs64.exe,obs32.exe").split(",") if x.strip()]
+
 # How often a running dialer re-fetches Apex lists + shared dialer state (seconds).
 LIST_REFRESH_SECONDS = int(_s("LIST_REFRESH_SECONDS", "25") or "25")
 # Short lock so two PCs do not auto-dial the same lead at once.

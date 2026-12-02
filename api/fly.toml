@@ -1,0 +1,41 @@
+app = "apex-angi-leads-api"
+primary_region = "dfw"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  DATABASE_PATH = "/data/apex.sqlite"
+  NODE_ENV = "production"
+  NODE_OPTIONS = "--experimental-sqlite"
+  IC_TEXT_MODE = "log"
+  NOTION_ROWS_MODE = "log"
+  WEBSITE_LEADS_MODE = "log"
+  NOTION_PIPELINE_DATA_SOURCE_ID = "d7ce6308-5da3-44f1-b26d-daf0e6e8e7d7"
+  NOTION_SALES_REP_MAP = "user_jared:36dd872b-594c-8107-85ec-0002d8ff2dca,user_reuben:36dd872b-594c-813b-bcbd-0002c5c261bf"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/api/health"
+
+[[mounts]]
+  source = "angi_data"
+  destination = "/data"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

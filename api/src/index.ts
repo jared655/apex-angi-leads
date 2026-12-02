@@ -704,6 +704,40 @@ const publicPages: Record<string, string> = {
 const server = createServer((req, res) => {
   const url = req.url || "/";
   const pathOnly = url.split("?")[0] || "/";
+  if (pathOnly === "/dialer" || pathOnly === "/dialer/") {
+    try {
+      const html = readFileSync(join(pagesDir, "dialer", "index.html"));
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(html);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("Dialer page is missing");
+    }
+    return;
+  }
+  if (pathOnly.startsWith("/dialer/")) {
+    const name = pathOnly.slice("/dialer/".length);
+    const types: Record<string, string> = {
+      "app.js": "text/javascript; charset=utf-8",
+      "styles.css": "text/css; charset=utf-8",
+      "dial_helpers.js": "text/javascript; charset=utf-8",
+      "icon.svg": "image/svg+xml",
+    };
+    if (!types[name] || name.includes("..")) {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("Not found");
+      return;
+    }
+    try {
+      const body = readFileSync(join(pagesDir, "dialer", name));
+      res.writeHead(200, { "content-type": types[name], "cache-control": "no-store" });
+      res.end(body);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("Not found");
+    }
+    return;
+  }
   if (pathOnly === "/download/android" || pathOnly === "/download/android/") {
     const token = new URL(url, "http://localhost").searchParams.get("t") || "";
     const html = androidDownloadHtml(token);

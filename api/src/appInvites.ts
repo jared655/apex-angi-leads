@@ -77,10 +77,12 @@ export function saveAppDistributionConfig(input: {
 }
 
 function renderInvite(name: string, link: string, code: string): string {
+  const dialer = `${publicAppBase()}/dialer`;
   return getTemplate("app_invite")
     .replaceAll("{name}", name.trim() || "there")
     .replaceAll("{link}", link)
-    .replaceAll("{code}", code);
+    .replaceAll("{code}", code)
+    .replaceAll("{dialer_link}", dialer);
 }
 
 function freshToken(): { raw: string; hash: string; expiresAt: string } {

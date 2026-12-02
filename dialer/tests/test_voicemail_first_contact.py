@@ -1,4 +1,5 @@
 """Voicemail / Didn't Answer rules by bucket (patch: first-contact text + Follow Up No answer)."""
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +48,13 @@ def _install(monkeypatch, store, live):
     spy = _spy_factory(store, live)
     monkeypatch.setattr("app.leads.set_lead_status", spy)
     monkeypatch.setattr("app.state.leadsmod.set_lead_status", spy)
+
+
+def test_suite_never_points_at_production():
+    """A real dialer .env must not leak into tests or call the live API."""
+    assert config.APEX_API_BASE == "http://127.0.0.1:9/api"
+    assert "fly.dev" not in config.APEX_API_BASE
+    assert not os.environ.get("QUO_API_KEY")
 
 
 def test_voicemail_on_follow_up_lead_is_follow_up_no_answer(tmp_path, monkeypatch):

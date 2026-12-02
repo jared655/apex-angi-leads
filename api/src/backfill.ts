@@ -31,7 +31,7 @@ export const NO_ANSWER_BODY =
   "Hello, This is apex drafting, we received your request through angi, When would be a good time for us to reach out?";
 
 export const APP_INVITE_BODY =
-  "Hi {name}, here's your APEX Leads app download: {link} Your invite code is {code}.";
+  "Hi {name}, here's your APEX Leads app download: {link} Your invite code is {code}. On a computer, open the dialer: {dialer_link}";
 
 function notionMap(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -90,6 +90,10 @@ export function ensureTemplates(): void {
   insert.run("follow_up", FOLLOW_UP_BODY, ts);
   insert.run("no_answer", NO_ANSWER_BODY, ts);
   insert.run("app_invite", APP_INVITE_BODY, ts);
+  db.prepare(
+    `UPDATE message_templates SET body = ?, updated_at = ?
+     WHERE key = 'app_invite' AND updated_by = 'system' AND instr(body, '{dialer_link}') = 0`
+  ).run(APP_INVITE_BODY, ts);
 }
 
 export function inviteMatches(code: string): boolean {

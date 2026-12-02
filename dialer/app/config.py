@@ -15,7 +15,12 @@ def _load_dotenv() -> None:
     A tiny fallback is used if python-dotenv is not installed, so a
     missing dependency cannot expose a missing-config failure as a crash
     at import time. Values are never logged.
+
+    Tests set DIALER_SKIP_DOTENV=1 (see tests/conftest.py) so a developer's
+    real .env is never read and nothing is sent at the production API.
     """
+    if os.environ.get("DIALER_SKIP_DOTENV") == "1":
+        return
     path = ROOT / ".env"
     try:
         from dotenv import load_dotenv
@@ -55,7 +60,11 @@ def _b(name: str, default: bool = False) -> bool:
     return v in {"1", "true", "yes", "on"}
 
 
-APEX_API_BASE = _s("APEX_API_BASE", "https://apex-angi-leads-api.fly.dev/api").rstrip("/")
+# Tests always talk to a local stand-in, even if the shell already exported the live URL.
+if os.environ.get("DIALER_SKIP_DOTENV") == "1":
+    APEX_API_BASE = "http://127.0.0.1:9/api"
+else:
+    APEX_API_BASE = _s("APEX_API_BASE", "https://apex-angi-leads-api.fly.dev/api").rstrip("/")
 APEX_APP_EMAIL = _s("APEX_APP_EMAIL")
 APEX_APP_PASSWORD = _s("APEX_APP_PASSWORD")
 APEX_APP_JARED_EMAIL = _s("APEX_APP_JARED_EMAIL")

@@ -29,6 +29,7 @@ import { flagSnapshot } from "./flags.ts";
 import { registerRevamp } from "./revampRoutes.ts";
 import { startCallsTodayScheduler } from "./callsTodayJob.ts";
 import { seedDemoAccount } from "./seedDemo.ts";
+import { androidDownloadHtml } from "./appInvites.ts";
 import { db, getSyncRevision } from "./db.ts";
 import { subscribe } from "./bus.ts";
 import {
@@ -703,6 +704,13 @@ const publicPages: Record<string, string> = {
 const server = createServer((req, res) => {
   const url = req.url || "/";
   const pathOnly = url.split("?")[0] || "/";
+  if (pathOnly === "/download/android" || pathOnly === "/download/android/") {
+    const token = new URL(url, "http://localhost").searchParams.get("t") || "";
+    const html = androidDownloadHtml(token);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(html);
+    return;
+  }
   const page = publicPages[pathOnly];
   if (page) {
     try {

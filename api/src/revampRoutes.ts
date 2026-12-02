@@ -24,6 +24,15 @@ import {
   previewCsv,
   reassignLead,
 } from "./adminApi.ts";
+import {
+  androidApkUrl,
+  androidApkVersion,
+  createAppInvite,
+  listAppInvites,
+  resendAppInvite,
+  saveAppDistributionConfig,
+  testFlightUrl,
+} from "./appInvites.ts";
 import { getSetting } from "./db.ts";
 import { onboardingEnabled } from "./flags.ts";
 import { getLead, toPublicLead } from "./leads.ts";
@@ -252,6 +261,66 @@ export function registerRevamp(app: Hono): void {
       return c.json({ error: err instanceof Error ? err.message : "Could not save template" }, 400);
     }
     return c.json({ ok: true });
+  });
+
+  app.get("/admin/app-invites", (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    return c.json({
+      invites: listAppInvites(),
+      androidApkUrl: androidApkUrl(),
+      androidApkVersion: androidApkVersion(),
+      testflightUrl: testFlightUrl(),
+    });
+  });
+
+  app.put("/admin/app-distribution", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    saveAppDistributionConfig({
+      androidApkUrl: body.androidApkUrl != null ? String(body.androidApkUrl) : undefined,
+      androidApkVersion: body.androidApkVersion != null ? String(body.androidApkVersion) : undefined,
+      testflightUrl: body.testflightUrl != null ? String(body.testflightUrl) : undefined,
+    });
+    return c.json({ ok: true, androidApkUrl: androidApkUrl(), androidApkVersion: androidApkVersion(), testflightUrl: testFlightUrl() });
+  });
+
+  app.post("/admin/app-invites", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await createAppInvite({
+      adminId: user!.id,
+      name: String(body.name || ""),
+      phone: String(body.phone || ""),
+      phoneType: String(body.phoneType || ""),
+    });
+    if (!result.ok) {
+      const status = result.status;
+      if (status === 400) return c.json({ error: result.error }, 400);
+      if (status === 429) return c.json({ error: result.error }, 429);
+      return c.json({ error: result.error }, 403);
+    }
+    return c.json({ invite: result.invite, link: result.link });
+  });
+
+  app.post("/admin/app-invites/:id/resend", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const result = await resendAppInvite(c.req.param("id"), user!.id);
+    if (!result.ok) {
+      const status = result.status;
+      if (status === 404) return c.json({ error: result.error }, 404);
+      if (status === 400) return c.json({ error: result.error }, 400);
+      if (status === 429) return c.json({ error: result.error }, 429);
+      return c.json({ error: result.error }, 403);
+    }
+    return c.json({ invite: result.invite, link: result.link });
   });
 
   app.post("/admin/import/preview", async (c) => {

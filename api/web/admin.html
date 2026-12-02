@@ -63,14 +63,42 @@
           <button id="save-invite" type="button">Save invite code</button>
         </div>
       </section>
-      <section>
+      <section id="invite-employee">
+        <h2>Invite employee</h2>
+        <p class="muted">Texts a private download link from your Quo line. Android gets an expiring APK page. iPhone gets the TestFlight link. Nothing is listed on the App Store or Play Store.</p>
+        <label>Employee name</label>
+        <input id="inv-name" placeholder="Sam Demo" />
+        <label>Personal cell</label>
+        <input id="inv-phone" placeholder="801-555-0190" />
+        <label>Phone</label>
+        <select id="inv-type">
+          <option value="android">Android (Samsung APK)</option>
+          <option value="iphone">iPhone (TestFlight)</option>
+        </select>
+        <button id="inv-send" type="button">Send app link</button>
+        <h3>Sent invites</h3>
+        <table>
+          <thead><tr><th>Name</th><th>Cell</th><th>Phone</th><th>Status</th><th></th></tr></thead>
+          <tbody id="inv-log"></tbody>
+        </table>
+        <h3>Build links</h3>
+        <label>Android APK URL</label>
+        <input id="apk-url" placeholder="https://...apk" />
+        <label>Android version</label>
+        <input id="apk-version" placeholder="1.1.0" />
+        <label>TestFlight invite URL</label>
+        <input id="tf-url" placeholder="https://testflight.apple.com/join/..." />
+        <button id="save-dist" class="ghost" type="button">Save build links</button>
+      </section>
+      <section id="templates-section">
         <h2>Text templates</h2>
-        <p class="muted">{first} is the client. {rep} is the rep's first name. {rep_phone} is their Quo number.</p>
+        <p class="muted">{first} is the client. {rep} is the rep's first name. The app-invite template uses {name}, {link}, and {code}.</p>
         <div id="templates"></div>
       </section>
-      <section>
-        <h2>Leads</h2>
+      <section id="leads-section">
+        <h2 id="pipeline-label">All leads</h2>
         <div class="row" style="margin-bottom: 8px">
+          <button id="show-all" class="ghost" type="button">Show every lead</button>
           <select id="reassign-user"></select>
           <button id="reassign" type="button">Reassign selected</button>
           <button id="release" class="ghost" type="button">Return selected to New Leads</button>
@@ -133,9 +161,14 @@
       load();
     };
     function stat(label, n) { return `<div class="stat"><b>${n}</b>${label}</div>`; }
+    let allLeads = [];
+    let leadOwners = {};
+    let pipelineUserId = "";
     async function load() {
       const overview = await api("/admin/overview");
       const leads = await api("/admin/leads");
+      allLeads = leads.leads;
+      leadOwners = Object.fromEntries(overview.users.map((user) => [user.id, user.displayName]));
       $("reps").innerHTML = overview.users.map((user) => `
         <article style="margin-bottom:14px">
           <strong>${user.displayName}</strong> · ${user.role} · ${user.status} · ${user.quoNumber || "no Quo line"}
@@ -147,6 +180,7 @@
             ${stat("Lost", user.stats.lost)}
           </div>
           <div class="row">
+            <button class="ghost" data-act="pipeline" data-id="${user.id}" data-name="${user.displayName}">Pipeline</button>
             <button class="ghost" data-act="active" data-id="${user.id}">Approve</button>
             <button class="danger" data-act="disabled" data-id="${user.id}">Deactivate</button>
             <button class="ghost" data-act="admin" data-id="${user.id}">Make admin</button>
@@ -156,6 +190,13 @@
       $("reps").querySelectorAll("button").forEach((btn) => {
         btn.onclick = async () => {
           const id = btn.dataset.id;
+          if (btn.dataset.act === "pipeline") {
+            pipelineUserId = id;
+            $("pipeline-label").textContent = btn.dataset.name + "'s pipeline";
+            renderLeads();
+            $("leads-section").scrollIntoView({ block: "start" });
+            return;
+          }
           if (btn.dataset.act === "active" || btn.dataset.act === "disabled") {
             await api("/admin/users/" + id + "/status", { method: "POST", body: JSON.stringify({ status: btn.dataset.act }) });
           } else {
@@ -179,17 +220,25 @@
       });
       const users = overview.users;
       $("reassign-user").innerHTML = users.map((user) => `<option value="${user.id}">${user.displayName}</option>`).join("");
-      const byId = Object.fromEntries(users.map((user) => [user.id, user.displayName]));
-      $("leads").innerHTML = leads.leads.map((lead) => `
+      renderLeads();
+    }
+    function renderLeads() {
+      const rows = pipelineUserId ? allLeads.filter((lead) => lead.claimed_by === pipelineUserId) : allLeads;
+      $("leads").innerHTML = rows.map((lead) => `
         <tr>
           <td><input type="checkbox" value="${lead.id}" /></td>
           <td>${lead.customer_name}</td>
           <td>${lead.state || ""}</td>
           <td>${lead.stage}${lead.needs_follow_up ? " · follow up" : ""}</td>
-          <td>${byId[lead.claimed_by] || "—"}</td>
+          <td>${leadOwners[lead.claimed_by] || "—"}</td>
           <td>${lead.follow_up_date || ""}</td>
-        </tr>`).join("");
+        </tr>`).join("") || `<tr><td colspan="6">No leads in this pipeline.</td></tr>`;
     }
+    $("show-all").onclick = () => {
+      pipelineUserId = "";
+      $("pipeline-label").textContent = "All leads";
+      renderLeads();
+    };
     function selectedIds() {
       return [...document.querySelectorAll("#leads input:checked")].map((box) => box.value);
     }
@@ -204,6 +253,46 @@
       $("msg").textContent = "Returned to New Leads.";
       load();
     };
+    async function loadInvites() {
+      const data = await api("/admin/app-invites");
+      $("apk-url").value = data.androidApkUrl || "";
+      $("apk-version").value = data.androidApkVersion || "";
+      $("tf-url").value = data.testflightUrl || "";
+      $("inv-log").innerHTML = data.invites.map((row) => `
+        <tr>
+          <td>${row.name}</td>
+          <td>${row.phone}</td>
+          <td>${row.phone_type}</td>
+          <td>${row.status}<div class="muted">${row.detail || ""}</div></td>
+          <td><button class="ghost" data-resend="${row.id}" type="button">Resend</button></td>
+        </tr>`).join("") || `<tr><td colspan="5">No invites yet.</td></tr>`;
+      $("inv-log").querySelectorAll("button").forEach((btn) => {
+        btn.onclick = async () => {
+          await api("/admin/app-invites/" + btn.dataset.resend + "/resend", { method: "POST", body: "{}" });
+          $("msg").textContent = "Resent. Quo stays mocked in this local desk, so no real text went out.";
+          loadInvites();
+        };
+      });
+    }
+    $("inv-send").onclick = async () => {
+      const data = await api("/admin/app-invites", {
+        method: "POST",
+        body: JSON.stringify({ name: $("inv-name").value, phone: $("inv-phone").value, phoneType: $("inv-type").value }),
+      });
+      $("msg").textContent = data.invite.status === "sent" ? "Text sent." : (data.invite.detail || "Logged.");
+      $("inv-name").value = "";
+      $("inv-phone").value = "";
+      loadInvites();
+    };
+    $("save-dist").onclick = async () => {
+      await api("/admin/app-distribution", {
+        method: "PUT",
+        body: JSON.stringify({ androidApkUrl: $("apk-url").value, androidApkVersion: $("apk-version").value, testflightUrl: $("tf-url").value }),
+      });
+      $("msg").textContent = "Build links saved.";
+    };
+    const origLoad = load;
+    load = async function () { await origLoad(); await loadInvites(); };
     $("save-invite").onclick = async () => {
       await api("/admin/invite-code", { method: "POST", body: JSON.stringify({ code: $("invite").value }) });
       $("invite").value = "";

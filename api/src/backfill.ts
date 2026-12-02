@@ -30,6 +30,9 @@ export const FOLLOW_UP_BODY =
 export const NO_ANSWER_BODY =
   "Hello, This is apex drafting, we received your request through angi, When would be a good time for us to reach out?";
 
+export const APP_INVITE_BODY =
+  "Hi {name}, here's your APEX Leads app download: {link} Your invite code is {code}.";
+
 function notionMap(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pair of (process.env.NOTION_SALES_REP_MAP || "").split(",")) {
@@ -68,9 +71,13 @@ export function backfillKnownUsers(): void {
 }
 
 export function ensureInvite(): void {
-  if (getSetting("invite_code_hash")) return;
-  setSetting("invite_code_hash", bcrypt.hashSync(DEFAULT_INVITE, 10));
-  setSetting("invite_code_updated_at", nowIso());
+  if (!getSetting("invite_code_hash")) {
+    setSetting("invite_code_hash", bcrypt.hashSync(DEFAULT_INVITE, 10));
+    setSetting("invite_code_updated_at", nowIso());
+    setSetting("invite_code_current", DEFAULT_INVITE);
+  } else if (!getSetting("invite_code_current")) {
+    setSetting("invite_code_current", DEFAULT_INVITE);
+  }
 }
 
 export function ensureTemplates(): void {
@@ -82,6 +89,7 @@ export function ensureTemplates(): void {
   insert.run("first_contact", FIRST_CONTACT_BODY, ts);
   insert.run("follow_up", FOLLOW_UP_BODY, ts);
   insert.run("no_answer", NO_ANSWER_BODY, ts);
+  insert.run("app_invite", APP_INVITE_BODY, ts);
 }
 
 export function inviteMatches(code: string): boolean {
@@ -95,4 +103,10 @@ export function setInviteCode(code: string, actorId: string): void {
   setSetting("invite_code_hash", bcrypt.hashSync(code, 10));
   setSetting("invite_code_updated_at", nowIso());
   setSetting("invite_code_updated_by", actorId);
+  setSetting("invite_code_current", code);
+}
+
+export function currentInviteCode(): string {
+  ensureInvite();
+  return getSetting("invite_code_current") || "";
 }

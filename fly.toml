@@ -1,3 +1,6 @@
+# LEGACY. Do not deploy this file. It builds server/, which is not the live API.
+# Production deploy, from the api/ directory:
+#   cd api && fly deploy -a apex-angi-leads-api
 # APEX Drafting lead-desk API (always-on). Suggested name; rename if taken.
 app = "apex-angi-leads-api"
 primary_region = "dfw"

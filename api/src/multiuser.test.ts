@@ -152,6 +152,21 @@ try {
   }
   const missing = await lookupQuoLine("+18015550777", (async () => new Response(JSON.stringify({ data: [] }), { status: 200 })) as typeof fetch);
   assert("error" in missing, "unknown quo number rejected");
+  saveEnv("QUO_MOCK");
+  saveEnv("NODE_ENV");
+  process.env.QUO_MOCK = "1";
+  process.env.NODE_ENV = "development";
+  let quoCalled = false;
+  const mockedLine = await lookupQuoLine("+18015550444", (async () => {
+    quoCalled = true;
+    throw new Error("Quo must not be called");
+  }) as typeof fetch);
+  assert(!quoCalled && !("error" in mockedLine) && mockedLine.phoneNumberId === "PNmock0444", "QUO_MOCK stays local");
+  process.env.NODE_ENV = "production";
+  const ignored = await lookupQuoLine("+18015550444", (async () => new Response("no", { status: 500 })) as typeof fetch);
+  assert("error" in ignored, "production ignores QUO_MOCK");
+  delete process.env.QUO_MOCK;
+  delete process.env.NODE_ENV;
 
   const token = signOnboardingToken({ name: "Casey Lee", quoNumber: "+18015550666", phoneNumberId: "PNcasey", quoUserId: "UScasey" });
   assert(token.split(".").length === 3, "onboarding token");

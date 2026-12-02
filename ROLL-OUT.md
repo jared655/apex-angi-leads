@@ -1,22 +1,22 @@
 # Roll out the multi-employee desk
 
-Nothing in this branch has been deployed. Do this off calls. An API restart is about 30 seconds. Update one Windows PC at a time.
+Nothing in this branch has been deployed. Jared will run the deploy. No calls are in progress, so the new behavior turns on in the same deploy. An API restart is about 30 seconds. Update both Windows PCs after the API is up.
 
 Snapshot `/data/apex.sqlite` before the first production boot of this build. The migration only adds columns and tables.
 
-## Flags (all default so Jared's current day does not change)
+## Flags in `api/fly.toml` (this is what `fly deploy` turns on)
 
 | Flag | Default | What flipping it does |
 |---|---|---|
 | `ADMIN_GUARDS` | on | Follow-up run, import, sync, automation, and dialer migrate require an admin. Jared and Reuben are admins. |
 | `REDACT_UNCLAIMED` | on | Reps see name and state only on New Leads. Admins still see the phone. |
 | `SCOPE_LEADS_TO_OWNER` | on | A rep cannot open another rep's lead. |
-| `ADMIN_SEE_ALL` | off | Admins keep today's visibility on `GET /leads/:id`. The admin desk has its own full list. |
+| `ADMIN_SEE_ALL` | **on** | Admins see every lead's contact details. |
 | `LOGIN_RATE_LIMIT` | on | 8 failures per 15 minutes per IP. |
-| `MULTIUSER_ONBOARDING` | **off** | Shared invite signup. |
-| `ONBOARDING_REQUIRES_APPROVAL` | off | When on, new accounts stay pending until an admin approves them. |
-| `PER_USER_ROUTINES` | **off** | `log` keeps sending today's 9 AM texts and adds a per-owner plan. `live` sends each text from the lead owner's Quo line, in that rep's first name, and skips owners with no line. |
-| `SERVER_CALLS_TODAY` | **off** | `1` runs the 8:30 AM America/Denver move on the API. The Windows task can stay until this has been watched. |
+| `MULTIUSER_ONBOARDING` | **on** | Shared invite signup. Change `apex123` in `/admin` after the boot if you want a different code. |
+| `ONBOARDING_REQUIRES_APPROVAL` | off | New accounts can sign in after they set a password. |
+| `PER_USER_ROUTINES` | **live** | 9 AM texts go from the lead owner's Quo line, in that rep's first name. Owners with no line are skipped. No fallback to Jared. |
+| `SERVER_CALLS_TODAY` | **on** | 8:30 AM America/Denver move runs on the API for every owner. |
 | `QUO_FROM_USE_PHONE_NUMBER_ID` | off | Send `from` as the `PN…` id. Off keeps today's E.164 send. |
 | `SEED_DEMO_ACCOUNT` | off | With `DEMO_ACCOUNT_PASSWORD` (8+ characters), creates `demo.rep@apexdrafting.local` and one sample lead. |
 
@@ -43,72 +43,95 @@ Run `POST /api/followups/run?dryRun=true` as Jared and read `perUserPlan` once t
 
 ## 2. Production API
 
+From `api/` (not the repo root; the root `fly.toml` builds the legacy `server/`):
+
 ```bash
 cd api
 fly deploy -a apex-angi-leads-api
 ```
 
-`api/fly.toml` keeps onboarding off and routines off. After the boot:
+`api/fly.toml` turns onboarding, per-owner texts, the 8:30 Calls for Today job, and admin-see-all on in that deploy. Do not set `QUO_MOCK`. Confirm `JWT_SECRET` and `QUO_API_KEY` are already Fly secrets (by name only).
 
-1. `GET /api/health` returns `ok: true` and the flags above.
-2. Jared's dialer still logs in with `APEX_APP_JARED_EMAIL` and the buckets match the morning before.
-3. Change the invite code in `/admin` before setting `MULTIUSER_ONBOARDING=1`. The seeded code is `apex123` until then, stored as a hash.
+After the boot, `GET /api/health` should show `perUserRoutines: "live"`, `onboarding: true`, `serverCallsToday: true`, `adminSeesAll: true`.
 
-Turn routines on one at a time, off calls:
+Set the iPhone link when the TestFlight join URL exists. Android URL after the APK build:
 
 ```bash
-fly secrets set PER_USER_ROUTINES=log -a apex-angi-leads-api
-# watch two or three mornings, then:
-fly secrets set PER_USER_ROUTINES=live -a apex-angi-leads-api
-fly secrets set SERVER_CALLS_TODAY=1 -a apex-angi-leads-api
+fly secrets set TESTFLIGHT_URL='https://testflight.apple.com/join/...' -a apex-angi-leads-api
 ```
 
-`live` is the fix for the 9 AM job ignoring the lead owner. Until then the job still sends the way it does today. An owner with no Quo line is not texted and is logged. There is no fallback to Jared's line.
+Or paste both URLs in `/admin` under Build links. `PUBLIC_APP_URL` is already `https://apex-angi-leads-api.fly.dev` in `fly.toml`, so Android texts use that host.
 
-Rollback: `fly releases -a apex-angi-leads-api` and `fly deploy --image <previous>`.
+Rollback to the release that is live today:
 
-## 3. Windows dialers (`C:\Users\jared\ApexDialer`)
+```bash
+fly deploy -a apex-angi-leads-api --image registry.fly.io/apex-angi-leads-api:deployment-01M8W1X5017Y184Y8DSEQTJYWN
+```
 
-On each PC, copy the folder aside first (`apex-dialer-backup-YYYYMMDD`). Then copy this `dialer\` tree over the install, keep the existing `.env`, and restart.
+## 3. Both Windows dialers (`C:\Users\jared\ApexDialer`)
 
-Jared's PCs: leave `EMPLOYEE_LOGIN` unset. `APEX_APP_JARED_EMAIL` / `APEX_APP_JARED_PASSWORD` keep working. Do not remove the Quo key from those two PCs until you want them on the proxy.
+Do this on both PCs after the API is up. The current dialer does not need to be kept on the old rules.
 
-Employee PC:
+1. Copy the folder aside (`apex-dialer-backup-YYYYMMDD`).
+2. Copy this repo's `dialer\` tree over the install. Keep the existing `.env` (Jared's Apex email and the Quo key stay on these two PCs).
+3. Add `USE_SERVER_OUTCOMES=1` to `.env` on both PCs. After-call buttons then use the API rules (first-contact text, follow-up misses, 5-miss Lost).
+4. Leave `EMPLOYEE_LOGIN` unset while `APEX_APP_JARED_EMAIL` is set, so these two PCs still sign in as Jared. Leave `QUO_PROXY` unset so answer detection keeps using the local Quo key.
+5. Restart the dialer on that PC, then do the other PC.
 
-- Do not copy `QUO_API_KEY`, Notion, or Jared's password into `.env`.
-- Set `EMPLOYEE_LOGIN=1`, `QUO_PROXY=1`, `USE_SERVER_OUTCOMES=1`.
-- `APEX_API_BASE` points at the API.
-- First launch shows name, Quo number, and invite code, then a password.
-- Quo desktop is signed in as that employee, and `tel:` opens Quo.
+Employee PCs that are not these two: no Quo key, `EMPLOYEE_LOGIN=1`, `QUO_PROXY=1`, `USE_SERVER_OUTCOMES=1`.
 
-The 8:30 scheduled task can stay until `SERVER_CALLS_TODAY` has run a few mornings. The move is idempotent per user per day.
+The 8:30 Windows task can stay as a second pass. The server job and the task share one move-per-day marker, and the move is idempotent.
 
 `HANGUP_ON_VOICEMAIL` stays `0` unless someone has checked the Quo hang-up shortcut on that PC.
 
 ## 4. Employee app (do not submit)
 
+There is no App Store listing and no Play Store listing. Admins text a private link from `/admin`.
+
+### What the repo already uses (do not change it)
+
+Checked `mobile/app.json`, `mobile/eas.json`, and git history (commits `04c523d`, `5ab2f1d`, `ef447f3`, and `mobile/INSTALL.md` from `ef447f3`):
+
+| Piece | Value |
+|---|---|
+| App name | APEX Drafting |
+| Expo slug | `apex-drafting` |
+| iOS bundle id | `com.apexdrafting.leads` (set in the first commit, never changed) |
+| Android package | `com.apexdrafting.leads` |
+| URL scheme | `apexdrafting` |
+| EAS project id | **Not in git.** A placeholder `replace-after-eas-init` was added and then removed. `ef447f3` says the first real `eas init` / `eas build` writes the id. Do not invent a UUID and do not create a second Expo project. |
+| How iOS was documented | `preview` is `distribution: internal` (ad hoc install link for devices on the Apple team). `production` is the store/TestFlight profile, then `eas submit`. The repo does not record which of those two is the build already on Reuben's phone. |
+| How Android was documented | `preview` builds an APK (`buildType: apk`) and EAS prints an install link. Unknown sources on Samsung. |
+
+Reuben's iPhone already has this app from Jared's Apple Developer account. A new build updates that install only if the bundle id stays `com.apexdrafting.leads` and the Apple team stays the same. TestFlight is the path from here: same app record, new build. If the phone copy was the internal/ad hoc `preview` build, installing the TestFlight build of this same bundle id replaces it. Do not change the bundle id, slug, or Apple team.
+
+Jared already has the Apple Developer account. No D-U-N-S and no new organization enrollment. `eas submit` to TestFlight asks for his Apple sign-in once, at publish time. Do not submit now.
+
 ```bash
 cd mobile
 npx tsc --noEmit
-# builds only, when Jared asks. Do not eas submit.
-npx eas build --platform ios --profile closed
-npx eas build --platform android --profile closed
+# when Jared asks. Do not eas submit in this step.
+npx eas-cli build -p ios --profile production
+npx eas-cli build -p android --profile preview
 ```
 
-- Bundle id stays `com.apexdrafting.leads`.
-- `eas.json` profile `closed` builds a store binary. Android submit track in the file is `alpha` (Play closed testing) and `releaseStatus` is `draft`.
-- Privacy policy: `https://apex-angi-leads-api.fly.dev/privacy`
-- Account deletion: in Settings, and `https://apex-angi-leads-api.fly.dev/account/delete`
-- iOS encryption flag is set (HTTPS only).
-- Distribution target is Apple unlisted (request the unlisted form at submit time) and Google Play closed testing. TestFlight builds expire after 90 days.
-
-Demo account for review, only on the build you hand the stores:
+After the iOS build exists and Jared is ready:
 
 ```bash
-fly secrets set SEED_DEMO_ACCOUNT=1 DEMO_ACCOUNT_PASSWORD='(choose one, 8+ characters)' -a apex-angi-leads-api
+npx eas-cli submit -p ios --profile testflight
 ```
 
-Give that password to App Review. Turn the flag off after the review account exists. The demo line is not a real Quo number, so routines will not text from it.
+That is the only submit. It needs his Apple sign-in. It does not create a public App Store listing.
+
+Android: when the preview APK build finishes, put its URL and version in `/admin` (or `ANDROID_APK_URL` and `ANDROID_APK_VERSION`). The invite text for Android points at `/download/android?t=<expiring token>` with the Samsung unknown-sources steps. iPhone texts use `TESTFLIGHT_URL`.
+
+```bash
+fly secrets set TESTFLIGHT_URL='https://testflight.apple.com/join/...' PUBLIC_APP_URL='https://apex-angi-leads-api.fly.dev' -a apex-angi-leads-api
+```
+
+Privacy policy: `https://apex-angi-leads-api.fly.dev/privacy`. Account deletion is in Settings and at `/account/delete`. iOS encryption flag is set (HTTPS only). TestFlight builds expire after 90 days; upload the next one the same way.
+
+`EXPO_PUBLIC_API_URL` is baked into the EAS profiles as `https://apex-angi-leads-api.fly.dev`, same as the September builds.
 
 ## 5. Tests before any deploy
 
@@ -122,8 +145,8 @@ API tests mock Quo. Do not point them at the live workspace.
 
 ## Still manual
 
-- Apple Developer organization ($99/year) needs a legal entity and a D-U-N-S number, or enroll as an individual.
-- Google Play organization ($25) also wants a D-U-N-S for an org account. A personal account created after Nov 13, 2023 needs a closed test with 12 testers for 14 days before production. Closed testing itself does not need that wait.
-- Each new rep needs a Quo seat and a number that is on the workspace A2P registration before API texts to US numbers will deliver. The app cannot buy the seat.
+- Jared's existing Apple Developer account is enough for TestFlight. No D-U-N-S and no new enrollment. The one-time Apple sign-in happens when he runs `eas submit`, not before.
+- There is no Play Store track. Android installs are the private APK page.
+- Each new rep needs a Quo seat and a number that is on the workspace A2P registration before API texts to US numbers will deliver. The app cannot buy the seat. App-invite texts go out from the admin's own Quo line.
 - Ash does not have a seeded login. She joins with the invite code, then an admin sets her role to admin.
 - Notion Sales Rep for a new rep needs `users.notion_user_id` or an entry in `NOTION_SALES_REP_MAP`. Without it, the claim still succeeds and the Notion person field is skipped.

@@ -8,10 +8,19 @@ export type QuoLine = {
 
 type FetchLike = typeof fetch;
 
+/** Local screenshots and tests only. Never honored when NODE_ENV=production. */
+export function quoMockEnabled(): boolean {
+  return process.env.QUO_MOCK === "1" && process.env.NODE_ENV !== "production";
+}
+
 /** Confirm the number is a line in this Quo workspace and return its PN id. */
 export async function lookupQuoLine(rawNumber: string, fetchImpl: FetchLike = fetch): Promise<QuoLine | { error: string }> {
   const quoNumber = normalizePhone(rawNumber);
   if (!quoNumber) return { error: "Enter a real phone number" };
+  if (quoMockEnabled()) {
+    const tail = quoNumber.replace(/\D/g, "").slice(-4);
+    return { phoneNumberId: `PNmock${tail}`, quoNumber, quoUserId: `USmock${tail}` };
+  }
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) return { error: "Quo is not configured on the server" };
 
@@ -50,6 +59,25 @@ export async function quoProxyList(
   participant: string | null,
   fetchImpl: FetchLike = fetch
 ): Promise<{ data: unknown[]; skipped?: string }> {
+  if (quoMockEnabled()) {
+    if (kind === "calls") return { data: [], skipped: "Quo is mocked" };
+    return {
+      data: [
+        {
+          id: "mock-out",
+          direction: "outgoing",
+          text: "Hi there, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you!",
+          createdAt: "2026-12-02T15:00:00.000Z",
+        },
+        {
+          id: "mock-in",
+          direction: "incoming",
+          text: "Tomorrow at 10 works. Thanks.",
+          createdAt: "2026-12-02T16:10:00.000Z",
+        },
+      ],
+    };
+  }
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) return { data: [], skipped: "QUO_API_KEY not configured" };
   if (!phoneNumberId) return { data: [], skipped: "This account has no Quo line" };

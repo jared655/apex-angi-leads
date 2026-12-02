@@ -39,5 +39,21 @@ CREATE TABLE IF NOT EXISTS user_templates (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_quo_number ON users(quo_number) WHERE quo_number IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS app_invites (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  phone_type TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail TEXT,
+  link TEXT NOT NULL,
+  message TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT,
+  expires_at TEXT NOT NULL
+);
 `);
 }

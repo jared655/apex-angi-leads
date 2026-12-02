@@ -1,10 +1,11 @@
 import { db, nowIso } from "./db.ts";
-import { ensureTemplates, FIRST_CONTACT_BODY, FOLLOW_UP_BODY, NO_ANSWER_BODY } from "./backfill.ts";
+import { ensureTemplates, APP_INVITE_BODY, FIRST_CONTACT_BODY, FOLLOW_UP_BODY, NO_ANSWER_BODY } from "./backfill.ts";
 
 const FALLBACK: Record<string, string> = {
   first_contact: FIRST_CONTACT_BODY,
   follow_up: FOLLOW_UP_BODY,
   no_answer: NO_ANSWER_BODY,
+  app_invite: APP_INVITE_BODY,
 };
 
 export function getTemplate(key: string): string {
@@ -35,7 +36,11 @@ export function updateTemplate(key: string, body: string, actorId: string): void
   if (!FALLBACK[key] && key !== "first_contact" && key !== "follow_up" && key !== "no_answer") {
     throw new Error("Unknown template");
   }
-  if (!body.includes("{first}") && key !== "no_answer") {
+  if (key === "app_invite") {
+    if (!body.includes("{name}") || !body.includes("{link}") || !body.includes("{code}")) {
+      throw new Error("App invite template must include {name}, {link}, and {code}");
+    }
+  } else if (!body.includes("{first}") && key !== "no_answer") {
     throw new Error("Template must include {first}");
   }
   db.prepare(

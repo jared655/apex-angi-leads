@@ -37,7 +37,7 @@ fly deploy -c fly.staging.toml -a apex-angi-leads-api-staging
 
 Staging env in `api/fly.staging.toml` turns onboarding on and sets `PER_USER_ROUTINES=log`. It does not send the new per-owner texts.
 
-Check `GET /api/health` for `flags`. Log in as Jared. Open `/admin`, `/privacy`, and `/account/delete`.
+Check `GET /api/health` for `flags`. Open `/admin` with the `ADMIN_PASSWORD` Fly secret (password only; this is not the employee phone or `/dialer` login). Open `/privacy` and `/account/delete`.
 
 Run `POST /api/followups/run?dryRun=true` as Jared and read `perUserPlan` once the mode is `log`. Compare sender and name for Jared's leads and Reuben's leads before anyone sets `live`.
 

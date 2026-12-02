@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { adminOnly, leadAccess } from "./access.ts";
 import { adminSetInvite, commitCsv, previewCsv, reassignLead } from "./adminApi.ts";
 import {
+  ADMIN_LOGIN_IDENTIFIER,
   createEmployeeAccount,
   deleteOwnAccount,
   findUserById,
@@ -12,7 +13,10 @@ import {
   seedUsers,
   setUserStatus,
   signOnboardingToken,
+  signToken,
+  verifyAdminPassword,
   verifyLogin,
+  verifyToken,
   assertProductionJwtSecret,
 } from "./auth.ts";
 import { inviteMatches } from "./backfill.ts";
@@ -117,6 +121,25 @@ try {
   assert(phoneLogin.ok && phoneLogin.user.id === "user_jared", "login by Quo number");
   const nameLogin = verifyLogin("Jared", "ApexJared1!");
   assert(nameLogin.ok && nameLogin.user.id === "user_jared", "login by name");
+
+  saveEnv("ADMIN_PASSWORD");
+  delete process.env.ADMIN_PASSWORD;
+  const unconfigured = verifyAdminPassword("any-password-value");
+  assert(!unconfigured.ok && unconfigured.status === 503, "admin login requires ADMIN_PASSWORD");
+  process.env.ADMIN_PASSWORD = "test-admin-desk-secret";
+  const missingAdminPass = verifyAdminPassword("");
+  assert(!missingAdminPass.ok && missingAdminPass.status === 400, "admin password required");
+  const wrongAdmin = verifyAdminPassword("not-the-admin-secret");
+  assert(!wrongAdmin.ok && wrongAdmin.status === 401, "wrong admin password rejected");
+  const adminLogin = verifyAdminPassword("test-admin-desk-secret");
+  assert(adminLogin.ok && adminLogin.user.id === "user_jared", "admin password signs in as Jared");
+  eq(adminLogin.ok ? adminLogin.user.display_name : "", "Jared", "admin session is Jared");
+  eq(adminLogin.ok ? adminLogin.user.role : "", "admin", "admin session role");
+  if (adminLogin.ok) {
+    const payload = verifyToken(signToken(adminLogin.user));
+    eq(payload?.sub, "user_jared", "admin JWT subject is Jared");
+    eq(payload?.role, "admin", "admin JWT role");
+  }
 
   addUser({ id: "user_pat", name: "Pat Example", quo: "+18015550100", pn: "PNpat" });
   setUserStatus("user_pat", "disabled");
@@ -320,6 +343,12 @@ try {
   loginRateFail("nobody", "203.0.113.5");
   assert(loginIsLimited("nobody", "203.0.113.5"), "login rate limit");
   assert(!loginIsLimited("nobody", "203.0.113.6"), "other ip is separate");
+
+  resetLoginRateLimits();
+  loginRateFail(ADMIN_LOGIN_IDENTIFIER, "203.0.113.7");
+  loginRateFail(ADMIN_LOGIN_IDENTIFIER, "203.0.113.7");
+  assert(loginIsLimited(ADMIN_LOGIN_IDENTIFIER, "203.0.113.7"), "admin login rate limit");
+  assert(!loginIsLimited(ADMIN_LOGIN_IDENTIFIER, "203.0.113.8"), "admin rate limit is per ip");
 
   const friday = nextBusinessDay(new Date("2026-03-06T18:00:00.000Z"));
   eq(friday, "2026-03-09", "Friday's next business day is Monday");

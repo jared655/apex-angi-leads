@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import {
+  ADMIN_LOGIN_IDENTIFIER,
   assertInvite,
   createEmployeeAccount,
   deleteOwnAccount,
@@ -11,6 +12,7 @@ import {
   signOnboardingToken,
   signToken,
   toPublicUser,
+  verifyAdminPassword,
   verifyLogin,
   verifyToken,
 } from "./auth.ts";
@@ -179,6 +181,27 @@ export function registerRevamp(app: Hono): void {
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const result = await quoProxyList("calls", user.quo_phone_number_id || "", c.req.query("participant") || null);
     return c.json(result);
+  });
+
+  app.post("/admin/login", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const password = String(body.password || "");
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const identifier = ADMIN_LOGIN_IDENTIFIER;
+    if (loginIsLimited(identifier, ip)) {
+      return c.json({ error: "Too many login attempts. Try again in a few minutes." }, 429);
+    }
+    const result = verifyAdminPassword(password);
+    if (!result.ok) {
+      if (result.status === 401) loginRateFail(identifier, ip);
+      if (result.status === 400) return c.json({ error: result.error }, 400);
+      if (result.status === 403) return c.json({ error: result.error }, 403);
+      if (result.status === 503) return c.json({ error: result.error }, 503);
+      if (result.status === 500) return c.json({ error: result.error }, 500);
+      return c.json({ error: result.error }, 401);
+    }
+    loginRateClear(identifier, ip);
+    return c.json({ token: signToken(result.user), user: toPublicUser(result.user, { includeLine: true }) });
   });
 
   app.get("/admin/overview", (c) => {

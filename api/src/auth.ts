@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { backfillKnownUsers, inviteMatches } from "./backfill.ts";
@@ -192,6 +192,38 @@ export function loginRateClear(identifier: string, ip: string): void {
 
 export function resetLoginRateLimits(): void {
   loginHits.clear();
+}
+
+/** Shared key so admin-desk attempts share the existing per-IP rate limit. */
+export const ADMIN_LOGIN_IDENTIFIER = "admin";
+
+export function constantTimeEqual(left: string, right: string): boolean {
+  const a = createHash("sha256").update(left, "utf8").digest();
+  const b = createHash("sha256").update(right, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
+export function findJaredAdmin(): UserRow | undefined {
+  const byId = findUserById("user_jared");
+  if (byId && (byId.role || "rep") === "admin") return byId;
+  const matches = db
+    .prepare("SELECT * FROM users WHERE lower(display_name) = lower(?) AND role = 'admin' ORDER BY id")
+    .all("Jared") as UserRow[];
+  return matches[0];
+}
+
+export function verifyAdminPassword(password: string): LoginResult {
+  if (!password) return { ok: false, error: "Password is required", status: 400 };
+  const expected = process.env.ADMIN_PASSWORD ?? "";
+  if (!expected) return { ok: false, error: "Admin sign-in is not configured", status: 503 };
+  if (!constantTimeEqual(password, expected)) {
+    return { ok: false, error: "Invalid password", status: 401 };
+  }
+  const user = findJaredAdmin();
+  if (!user) return { ok: false, error: "Admin user is not set up", status: 500 };
+  if (user.status === "disabled") return { ok: false, error: "This account is deactivated", status: 403 };
+  if (user.status === "pending") return { ok: false, error: "This account is waiting for an admin to approve it", status: 403 };
+  return { ok: true, user };
 }
 
 export function repSignName(userId: string): string {

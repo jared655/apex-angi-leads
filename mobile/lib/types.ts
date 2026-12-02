@@ -1,4 +1,4 @@
-export type LeadStage = "unclaimed" | "claimed" | "sold" | "lost";
+export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost";
 
 export type InterviewItem = { question: string; answer: string };
 
@@ -33,6 +33,8 @@ export type Lead = {
   claimedAt: string | null;
   needsFollowUp: boolean;
   followUpAt: string | null;
+  followUpDate?: string | null;
+  followUpSentAt?: string | null;
   soldAt: string | null;
   lostAt: string | null;
   createdAt: string;
@@ -45,6 +47,12 @@ export type User = {
   id: string;
   email: string;
   displayName: string;
+  role?: "admin" | "rep";
+  status?: "pending" | "active" | "disabled";
+  firstName?: string | null;
+  signName?: string | null;
+  quoNumber?: string | null;
+  quoPhoneNumberId?: string | null;
 };
 
 export type SyncStatus = {

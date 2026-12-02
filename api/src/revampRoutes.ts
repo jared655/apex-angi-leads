@@ -1,0 +1,285 @@
+import type { Hono } from "hono";
+import {
+  assertInvite,
+  createEmployeeAccount,
+  deleteOwnAccount,
+  findUserById,
+  loginRateClear,
+  readOnboardingToken,
+  signOnboardingToken,
+  signToken,
+  toPublicUser,
+  verifyToken,
+} from "./auth.ts";
+import { adminOnly, leadAccess } from "./access.ts";
+import {
+  adminOverview,
+  adminSaveTemplate,
+  adminSetInvite,
+  adminSetPassword,
+  adminSetRole,
+  adminSetStatus,
+  commitCsv,
+  listAllLeads,
+  previewCsv,
+  reassignLead,
+} from "./adminApi.ts";
+import { getSetting } from "./db.ts";
+import { onboardingEnabled } from "./flags.ts";
+import { getLead, toPublicLead } from "./leads.ts";
+import { applyCallOutcome } from "./outcomes.ts";
+import { lookupQuoLine, quoProxyList } from "./quoLookup.ts";
+import type { UserStatus } from "./types.ts";
+
+function bearer(header: string | undefined): string | null {
+  if (!header) return null;
+  const [type, token] = header.split(" ");
+  if (type?.toLowerCase() !== "bearer" || !token) return null;
+  return token;
+}
+
+function userFrom(c: { req: { header: (name: string) => string | undefined } }) {
+  const token = bearer(c.req.header("authorization"));
+  if (!token) return null;
+  const payload = verifyToken(token);
+  if (!payload) return null;
+  const user = findUserById(payload.sub);
+  if (!user || user.status === "disabled" || user.status === "pending") return null;
+  return user;
+}
+
+export function registerRevamp(app: Hono): void {
+  app.get("/auth/config", (c) => {
+    return c.json({
+      onboarding: onboardingEnabled(),
+      loginWith: "Quo number, name, or email",
+    });
+  });
+
+  app.post("/auth/onboarding/start", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const name = String(body.name || "").trim();
+    const quoNumber = String(body.quoNumber || body.phone || "").trim();
+    const invite = assertInvite(String(body.inviteCode || ""));
+    if (!invite.ok) return c.json({ error: invite.error }, invite.status);
+    if (name.length < 2) return c.json({ error: "Enter your name" }, 400);
+    const line = await lookupQuoLine(quoNumber);
+    if ("error" in line) return c.json({ error: line.error }, 400);
+    const token = signOnboardingToken({
+      name,
+      quoNumber: line.quoNumber,
+      phoneNumberId: line.phoneNumberId,
+      quoUserId: line.quoUserId,
+    });
+    return c.json({
+      onboardingToken: token,
+      quoNumber: line.quoNumber,
+      phoneNumberId: line.phoneNumberId,
+    });
+  });
+
+  app.post("/auth/onboarding/finish", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const profile = readOnboardingToken(String(body.onboardingToken || ""));
+    if (!profile) return c.json({ error: "Onboarding session expired. Start again." }, 401);
+    const created = createEmployeeAccount(profile, String(body.password || ""));
+    if (!created.ok) return c.json({ error: created.error }, created.status);
+    if (created.pending) {
+      return c.json({
+        pending: true,
+        user: toPublicUser(created.user),
+        message: "Account created. An admin needs to approve it before you can sign in.",
+      });
+    }
+    return c.json({ token: signToken(created.user), user: toPublicUser(created.user, { includeLine: true }) });
+  });
+
+  app.post("/auth/refresh", (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json({ token: signToken(user), user: toPublicUser(user, { includeLine: true }) });
+  });
+
+  app.post("/auth/account/delete", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = deleteOwnAccount(user.id, String(body.password || ""));
+    if (!result.ok) return c.json({ error: result.error }, result.status);
+    return c.json({ ok: true, message: "Account deactivated. An admin can reassign your leads." });
+  });
+
+  app.post("/account/delete", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const { verifyLogin } = await import("./auth.ts");
+    const identifier = String(body.identifier || body.email || "").trim();
+    const password = String(body.password || "");
+    const ip = c.req.header("x-forwarded-for") || "local";
+    const login = verifyLogin(identifier, password);
+    if (!login.ok) return c.json({ error: login.error }, login.status);
+    const result = deleteOwnAccount(login.user.id, password);
+    if (!result.ok) return c.json({ error: result.error }, result.status);
+    loginRateClear(identifier, ip);
+    return c.json({ ok: true, message: "Account deactivated." });
+  });
+
+  app.post("/leads/:id/call-outcome", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await applyCallOutcome(c.req.param("id"), user.id, body);
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.get("/leads/:id/messages", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const lead = getLead(c.req.param("id"));
+    if (!lead) return c.json({ error: "Lead not found" }, 404);
+    const access = leadAccess(user.id, lead);
+    if (access === "hidden") return c.json({ error: "Lead not found" }, 404);
+    if (access !== "full") return c.json({ messages: [], skipped: "Claim this lead to see texts" });
+    const line = user.quo_phone_number_id || "";
+    const result = await quoProxyList("messages", line, lead.phone);
+    return c.json(result);
+  });
+
+  app.get("/quo/messages", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const result = await quoProxyList("messages", user.quo_phone_number_id || "", c.req.query("participant") || null);
+    return c.json(result);
+  });
+
+  app.get("/quo/calls", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const result = await quoProxyList("calls", user.quo_phone_number_id || "", c.req.query("participant") || null);
+    return c.json(result);
+  });
+
+  app.get("/admin/overview", (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    return c.json(adminOverview());
+  });
+
+  app.get("/admin/leads", (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    return c.json({ leads: listAllLeads() });
+  });
+
+  app.post("/admin/leads/:id/reassign", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const to = body.userId ? String(body.userId) : null;
+    const result = reassignLead(c.req.param("id"), to, user!.id);
+    if (!result.ok) return c.json({ error: result.error }, result.status);
+    const lead = getLead(c.req.param("id"));
+    return c.json({ ok: true, lead: lead ? toPublicLead(lead, user!.id, { full: true }) : null });
+  });
+
+  app.post("/admin/users/:id/status", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const status = String(body.status || "") as UserStatus;
+    if (status !== "active" && status !== "disabled" && status !== "pending") {
+      return c.json({ error: "status must be active, pending, or disabled" }, 400);
+    }
+    const updated = adminSetStatus(c.req.param("id"), status);
+    if (!updated) return c.json({ error: "User not found" }, 404);
+    return c.json({ user: toPublicUser(updated, { includeLine: true }) });
+  });
+
+  app.post("/admin/users/:id/role", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const role = body.role === "admin" ? "admin" : body.role === "rep" ? "rep" : null;
+    if (!role) return c.json({ error: "role must be admin or rep" }, 400);
+    const updated = adminSetRole(c.req.param("id"), role);
+    if (!updated) return c.json({ error: "User not found" }, 404);
+    return c.json({ user: toPublicUser(updated, { includeLine: true }) });
+  });
+
+  app.post("/admin/users/:id/password", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const ok = adminSetPassword(c.req.param("id"), String(body.password || ""));
+    if (!ok) return c.json({ error: "Password must be at least 8 characters and the user must exist" }, 400);
+    return c.json({ ok: true });
+  });
+
+  app.post("/admin/invite-code", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    try {
+      adminSetInvite(String(body.code || ""), user!.id);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Could not update invite code" }, 400);
+    }
+    return c.json({ ok: true, updatedAt: getSetting("invite_code_updated_at") });
+  });
+
+  app.get("/admin/templates", (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    return c.json({ templates: adminOverview().templates });
+  });
+
+  app.put("/admin/templates/:key", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    try {
+      adminSaveTemplate(c.req.param("key"), String(body.body || ""), user!.id);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Could not save template" }, 400);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post("/admin/import/preview", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const csv = String(body.csv || "");
+    if (!csv.trim()) return c.json({ error: "CSV is empty" }, 400);
+    if (csv.length > 2_000_000) return c.json({ error: "CSV is too large" }, 400);
+    try {
+      return c.json(previewCsv(csv, body.mapping));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Could not read CSV" }, 400);
+    }
+  });
+
+  app.post("/admin/import/commit", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const csv = String(body.csv || "");
+    if (!csv.trim()) return c.json({ error: "CSV is empty" }, 400);
+    try {
+      return c.json(commitCsv(csv, body.mapping));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Import failed" }, 400);
+    }
+  });
+}

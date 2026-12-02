@@ -18,8 +18,7 @@ function Mark({ active }: { active: boolean }) {
 }
 
 export default function TabLayout() {
-  const { unclaimed, mine } = useLeads();
-  const followUps = mine.filter((lead) => lead.needsFollowUp).length;
+  const { unclaimed } = useLeads();
 
   return (
     <Tabs
@@ -36,26 +35,13 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Unclaimed",
+          title: "Desk",
           tabBarBadge: unclaimed.length || undefined,
           tabBarIcon: ({ focused }) => <Mark active={focused} />,
         }}
       />
-      <Tabs.Screen
-        name="pipeline"
-        options={{
-          title: "My pipeline",
-          tabBarBadge: followUps || undefined,
-          tabBarIcon: ({ focused }) => <Mark active={focused} />,
-        }}
-      />
-      <Tabs.Screen
-        name="archive"
-        options={{
-          title: "Sold / Lost",
-          tabBarIcon: ({ focused }) => <Mark active={focused} />,
-        }}
-      />
+      <Tabs.Screen name="pipeline" options={{ href: null }} />
+      <Tabs.Screen name="archive" options={{ href: null }} />
       <Tabs.Screen
         name="settings"
         options={{

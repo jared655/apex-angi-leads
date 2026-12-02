@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { applyMigrations } from "./migrate.ts";
 
 const dbPath = process.env.DATABASE_PATH || resolve(process.cwd(), "data", "apex.sqlite");
 
@@ -83,6 +84,7 @@ ensureLeadColumn("leads", "raw_json", "TEXT");
 ensureLeadColumn("leads", "email_lookup_at", "TEXT");
 ensureLeadColumn("leads", "follow_up_date", "TEXT");
 ensureLeadColumn("leads", "follow_up_sent_at", "TEXT");
+applyMigrations(db);
 
 function ensureLeadColumn(table: string, name: string, type: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];

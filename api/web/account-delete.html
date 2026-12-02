@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Delete your APEX Drafting account</title>
+  <style>
+    body { font-family: "Avenir Next", "Segoe UI", sans-serif; background: #0e1c2f; color: #f4f1ea; margin: 0; }
+    main { max-width: 480px; margin: 48px auto; background: #f4f1ea; color: #142033; padding: 28px; border-radius: 16px; }
+    label { display: block; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin: 12px 0 6px; }
+    input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #d5d0c6; font-size: 16px; }
+    button { margin-top: 16px; background: #8c2f2f; color: white; border: 0; border-radius: 10px; padding: 12px 16px; font-weight: 700; width: 100%; }
+    #result { margin-top: 12px; }
+    a { color: #8a6a2f; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Delete your account</h1>
+    <p>This deactivates your APEX Drafting employee login. It does not delete customer leads. An admin can reassign them.</p>
+    <form id="form">
+      <label>Quo number, name, or email</label>
+      <input name="identifier" required autocomplete="username" />
+      <label>Password</label>
+      <input name="password" type="password" required autocomplete="current-password" />
+      <button type="submit">Deactivate my account</button>
+    </form>
+    <p id="result"></p>
+    <p><a href="/privacy">Privacy policy</a></p>
+  </main>
+  <script>
+    document.getElementById("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.target).entries());
+      const res = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const body = await res.json().catch(() => ({}));
+      document.getElementById("result").textContent = body.message || body.error || "Request finished.";
+    });
+  </script>
+</body>
+</html>

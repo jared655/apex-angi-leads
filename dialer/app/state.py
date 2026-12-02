@@ -1025,6 +1025,22 @@ class Dialer:
             gen_at_start = getattr(self, "dial_generation", 0)
         if not lid:
             raise RuntimeError("No lead to update.")
+        if getattr(config, "USE_SERVER_OUTCOMES", False) and not dry_run and not is_view:
+            posted = leadsmod.post_call_outcome(lid, action, note=note, follow_up_date=follow_up_date)
+            if not posted.get("ok", True) and posted.get("error"):
+                raise RuntimeError(str(posted.get("error")))
+            try:
+                self.refresh_lists(emit_new=False)
+            except Exception:
+                log.exception("refresh after server outcome")
+            with self.lock:
+                self.awaiting_status = False
+                self.last_status_result = posted
+                if self.phase in {"awaiting_status", "wrapping"}:
+                    self.phase = "idle"
+            snap = self.snapshot()
+            snap["statusResult"] = posted
+            return snap
         # Optional hang-up: "This is voicemail" while a Quo call is still live. Fire and forget so
         # the status change is never delayed or broken by it. Off unless HANGUP_ON_VOICEMAIL=1.
         if (

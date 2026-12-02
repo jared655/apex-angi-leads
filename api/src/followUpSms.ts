@@ -1,6 +1,9 @@
 import cron from "node-cron";
+import { repSignName } from "./auth.ts";
+import { routineMode } from "./flags.ts";
 import { getLead, listDueFollowUpLeads, markFollowUpTextSent } from "./leads.ts";
-import { normalizePhone } from "./quo.ts";
+import { firstNameForText, fromNumberForUser, normalizePhone } from "./quo.ts";
+import { renderTemplate } from "./templates.ts";
 import { blockReason, ensureSuppressionReady } from "./automation/smsGuard.ts";
 import { logEvent } from "./automation/store.ts";
 import type { LeadRow } from "./types.ts";
@@ -42,6 +45,20 @@ export type FollowUpCandidate = {
   phone: string;
   followUpDate: string;
   message: string;
+  from?: string;
+  claimedBy?: string | null;
+  rep?: string | null;
+};
+
+export type PerUserPlanItem = {
+  id: string;
+  claimedBy: string | null;
+  rep: string | null;
+  from: string | null;
+  phone: string;
+  message: string;
+  send: boolean;
+  reason?: string;
 };
 
 function toCandidate(lead: LeadRow): FollowUpCandidate | null {
@@ -69,6 +86,9 @@ export type FollowUpRunResult = {
   /** Leads held back by the hard blocklist / inbound-STOP suppression list. */
   suppressed?: Array<{ id: string; customerName: string; reason: string }>;
   results?: Array<{ id: string; status: "sent" | "failed" | "skipped"; detail: string }>;
+  /** Present when PER_USER_ROUTINES is log or live. Owners with no Quo line are send:false. */
+  perUserPlan?: PerUserPlanItem[];
+  skippedNoLine?: PerUserPlanItem[];
 };
 
 let inFlight = false;
@@ -78,9 +98,12 @@ export async function runScheduledFollowUps(opts: { dryRun?: boolean; now?: Date
   const today = denverDate(opts.now ?? new Date());
   const from = followUpFromNumber();
   const rows = listDueFollowUpLeads(today);
+  const mode = routineMode();
   const wouldText: FollowUpCandidate[] = [];
   const suppressed: NonNullable<FollowUpRunResult["suppressed"]> = [];
   const badPhoneIds: string[] = [];
+  const perUserPlan: PerUserPlanItem[] = [];
+  const skippedNoLine: PerUserPlanItem[] = [];
   for (const row of rows) {
     const candidate = toCandidate(row);
     if (!candidate) {
@@ -88,27 +111,62 @@ export async function runScheduledFollowUps(opts: { dryRun?: boolean; now?: Date
       continue;
     }
     const blocked = blockReason({ phone: candidate.phone, name: candidate.customerName });
-    if (blocked) suppressed.push({ id: candidate.id, customerName: candidate.customerName, reason: blocked });
-    else wouldText.push(candidate);
+    if (blocked) {
+      suppressed.push({ id: candidate.id, customerName: candidate.customerName, reason: blocked });
+      continue;
+    }
+    if (mode === "off") {
+      wouldText.push(candidate);
+      continue;
+    }
+    const owner = row.claimed_by;
+    const rep = owner ? repSignName(owner) : "";
+    const ownerFrom = owner ? fromNumberForUser(owner) : null;
+    const first = firstNameForText(row.customer_name) || "there";
+    const perMessage = renderTemplate("follow_up", { first, rep: rep || "there" });
+    const plan: PerUserPlanItem = {
+      id: row.id,
+      claimedBy: owner,
+      rep: rep || null,
+      from: ownerFrom,
+      phone: candidate.phone,
+      message: perMessage,
+      send: Boolean(ownerFrom && rep),
+      reason: !owner ? "Lead has no owner" : !ownerFrom ? "Owner has no Quo line" : !rep ? "Owner has no sign name" : undefined,
+    };
+    perUserPlan.push(plan);
+    if (mode === "live") {
+      if (!plan.send) {
+        skippedNoLine.push(plan);
+        console.warn(`[follow-up sms] lead ${row.id} not texted: ${plan.reason}`);
+        logEvent({ job: "follow-up-sms", mode: "live", level: "info", event: "followup_no_line", ref: row.id, detail: plan.reason || "skipped" });
+        continue;
+      }
+      wouldText.push({ ...candidate, message: perMessage, from: ownerFrom || undefined, claimedBy: owner, rep });
+      continue;
+    }
+    wouldText.push(candidate);
   }
 
+  const extra = mode === "off" ? {} : { perUserPlan, skippedNoLine: mode === "live" ? skippedNoLine : undefined };
   if (opts.dryRun) {
-    return { dryRun: true, timezone: FOLLOW_UP_TIMEZONE, today, from, wouldText, suppressed };
+    return { dryRun: true, timezone: FOLLOW_UP_TIMEZONE, today, from, wouldText, suppressed, ...extra };
   }
 
   if (inFlight) {
     console.warn("[follow-up sms] run already in progress; skipping");
-    return {
-      dryRun: false,
-      timezone: FOLLOW_UP_TIMEZONE,
-      today,
-      from,
-      skipped: true,
-      warning: "follow-up run already in progress",
-      wouldText,
-      suppressed,
-      results: [],
-    };
+      return {
+        dryRun: false,
+        timezone: FOLLOW_UP_TIMEZONE,
+        today,
+        from,
+        skipped: true,
+        warning: "follow-up run already in progress",
+        wouldText,
+        suppressed,
+        results: [],
+        ...extra,
+      };
   }
 
   inFlight = true;
@@ -126,6 +184,7 @@ export async function runScheduledFollowUps(opts: { dryRun?: boolean; now?: Date
         wouldText,
         suppressed,
         results: [],
+        ...extra,
       };
     }
 
@@ -142,6 +201,7 @@ export async function runScheduledFollowUps(opts: { dryRun?: boolean; now?: Date
         wouldText,
         suppressed,
         results: [],
+        ...extra,
       };
     }
 
@@ -160,7 +220,7 @@ export async function runScheduledFollowUps(opts: { dryRun?: boolean; now?: Date
     const sent = results.filter((item) => item.status === "sent").length;
     const failed = results.filter((item) => item.status === "failed").length;
     console.log(`[follow-up sms] today=${today} due=${wouldText.length} sent=${sent} failed=${failed}`);
-    return { dryRun: false, timezone: FOLLOW_UP_TIMEZONE, today, from, wouldText, suppressed, results };
+    return { dryRun: false, timezone: FOLLOW_UP_TIMEZONE, today, from, wouldText, suppressed, results, ...extra };
   } finally {
     inFlight = false;
   }
@@ -192,8 +252,8 @@ async function sendOne(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: still.message,
-        from,
+        content: candidate.from ? candidate.message : still.message,
+        from: candidate.from || from,
         to: [still.phone],
       }),
     });

@@ -148,3 +148,11 @@ LIST_REFRESH_SECONDS = int(_s("LIST_REFRESH_SECONDS", "25") or "25")
 DIAL_LOCK_SECONDS = int(_s("DIAL_LOCK_SECONDS", "120") or "120")
 # 1 (default) = use the Apex app as source of truth for shared dialer state.
 REMOTE_STATE = _b("REMOTE_STATE", True)
+
+# Employee PCs set EMPLOYEE_LOGIN=1 and do not put a Quo key or Jared's password in .env.
+# Off by default so Jared's two PCs keep using APEX_APP_JARED_EMAIL.
+EMPLOYEE_LOGIN = _b("EMPLOYEE_LOGIN", False)
+# When on, and QUO_API_KEY is empty, call/text history is read through the Fly API.
+QUO_PROXY = _b("QUO_PROXY", False)
+# When on, after-call buttons use POST /leads/:id/call-outcome (server rules). Off keeps today's dialer rules.
+USE_SERVER_OUTCOMES = _b("USE_SERVER_OUTCOMES", False)

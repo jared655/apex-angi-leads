@@ -16,7 +16,35 @@
 <body>
   <div class="toast" id="toast"></div>
 
-  <section id="login-screen" class="hidden" hidden></section>
+  <section id="login-screen" class="hidden" hidden>
+    <div class="login-card">
+      <div class="brand"><img src="/icon.svg" alt="" /><h1>Apex Dialer</h1></div>
+      <p class="sub" id="login-sub">Sign in with your Quo number or name. The Quo key stays on the server.</p>
+      <div id="login-fields">
+        <label>Quo number or name</label>
+        <input id="emp-id" type="text" autocomplete="username" />
+        <label>Password</label>
+        <input id="emp-pass" type="password" autocomplete="current-password" />
+        <button class="btn btn-gold" id="emp-signin" type="button">Sign in</button>
+        <button class="btn btn-link" id="emp-join" type="button">New employee</button>
+      </div>
+      <div id="join-fields" class="hidden">
+        <label>Your name</label>
+        <input id="join-name" type="text" />
+        <label>Your Quo number</label>
+        <input id="join-phone" type="text" />
+        <label>Invite code</label>
+        <input id="join-code" type="text" />
+        <button class="btn btn-gold" id="join-next" type="button">Check invite</button>
+      </div>
+      <div id="pass-fields" class="hidden">
+        <label>Create a password</label>
+        <input id="join-pass" type="password" />
+        <button class="btn btn-gold" id="join-finish" type="button">Create password</button>
+      </div>
+      <p id="login-error" class="sub"></p>
+    </div>
+  </section>
 
   <section id="app-screen">
     <header class="topbar">
@@ -249,6 +277,6 @@
   </div>
 
   <script src="/static/dial_helpers.js?v=25"></script>
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

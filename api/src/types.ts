@@ -1,5 +1,8 @@
 export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost";
 
+export type UserRole = "admin" | "rep";
+export type UserStatus = "pending" | "active" | "disabled";
+
 export type UserRow = {
   id: string;
   email: string;
@@ -7,6 +10,14 @@ export type UserRow = {
   display_name: string;
   expo_push_token: string | null;
   created_at: string;
+  role: UserRole;
+  status: UserStatus;
+  quo_number: string | null;
+  quo_phone_number_id: string | null;
+  quo_user_id: string | null;
+  first_name: string | null;
+  sign_name: string | null;
+  notion_user_id: string | null;
 };
 
 export type LeadRow = {
@@ -76,6 +87,12 @@ export type PublicUser = {
   id: string;
   email: string;
   displayName: string;
+  role?: UserRole;
+  status?: UserStatus;
+  firstName?: string | null;
+  signName?: string | null;
+  quoNumber?: string | null;
+  quoPhoneNumberId?: string | null;
 };
 
 export type LeadEventPublic = {

@@ -20,13 +20,29 @@
     },
     "production": {
       "autoIncrement": true,
-      "channel": "production"
+      "channel": "production",
+      "distribution": "store"
+    },
+    "closed": {
+      "distribution": "store",
+      "channel": "closed",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
     "production": {
       "android": {
-        "track": "internal"
+        "track": "alpha",
+        "releaseStatus": "draft"
+      }
+    },
+    "closed": {
+      "android": {
+        "track": "alpha",
+        "releaseStatus": "draft"
       }
     }
   }

@@ -3,6 +3,10 @@
  * Never logs or embeds API keys. Skips send when QUO_API_KEY is unset.
  */
 
+import { findUserById, repSignName } from "./auth.ts";
+import { quoUsePhoneNumberId } from "./flags.ts";
+import { renderTemplate } from "./templates.ts";
+
 const DEFAULT_NO_ANSWER_MESSAGE =
   "Hello, This is apex drafting, we received your request through angi, When would be a good time for us to reach out?";
 
@@ -46,14 +50,15 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   return null;
 }
 
-/** Resolve the Quo "from" number for an app user id (env overrides allowed). */
+/** Resolve the Quo "from" line for an app user. Never falls back to Jared's line. */
 export function fromNumberForUser(userId: string): string | null {
-  if (userId === "user_jared") {
-    return (process.env.QUO_FROM_JARED || DEFAULT_FROM.user_jared).trim() || null;
-  }
-  if (userId === "user_reuben") {
-    return (process.env.QUO_FROM_REUBEN || DEFAULT_FROM.user_reuben).trim() || null;
-  }
+  if (userId === "user_jared" && process.env.QUO_FROM_JARED?.trim()) return process.env.QUO_FROM_JARED.trim();
+  if (userId === "user_reuben" && process.env.QUO_FROM_REUBEN?.trim()) return process.env.QUO_FROM_REUBEN.trim();
+  const user = findUserById(userId);
+  if (quoUsePhoneNumberId() && user?.quo_phone_number_id) return user.quo_phone_number_id;
+  if (user?.quo_number) return user.quo_number;
+  if (userId === "user_jared") return DEFAULT_FROM.user_jared;
+  if (userId === "user_reuben") return DEFAULT_FROM.user_reuben;
   return null;
 }
 
@@ -78,15 +83,17 @@ export function firstNameForText(customerName: string | null | undefined): strin
   return cleaned;
 }
 
-/** Wording is Jared's to approve (option B); keep it in one place. */
+/** Option B, with {rep} so Jared's text is unchanged and other reps sign their own name. */
 export const FIRST_CONTACT_TEMPLATE =
-  "Hi {first}, it's Jared with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
+  "Hi {first}, it's {rep} with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
 
-export function firstContactMessageBody(customerName: string | null | undefined): string {
+export function firstContactMessageBody(customerName: string | null | undefined, repName = "Jared"): string {
   const first = firstNameForText(customerName) || "there";
   const override = process.env.QUO_FIRST_CONTACT_MESSAGE?.trim();
-  const template = override || FIRST_CONTACT_TEMPLATE;
-  return template.replaceAll("{first}", first).replaceAll("{name}", first);
+  if (override) {
+    return override.replaceAll("{first}", first).replaceAll("{name}", first).replaceAll("{rep}", repName || "Jared");
+  }
+  return renderTemplate("first_contact", { first, rep: repName || "Jared" });
 }
 
 function buildMessageBody(customerName: string | null | undefined): string {
@@ -156,6 +163,7 @@ export async function trySendNoAnswerSms(opts: {
   customerName: string | null | undefined;
   /** True the first time we reach out to this lead: send the named, friendlier text. */
   firstContact?: boolean;
+  repName?: string;
 }): Promise<SmsResult> {
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) {
@@ -178,8 +186,12 @@ export async function trySendNoAnswerSms(opts: {
     };
   }
 
+  const named = (opts.repName ?? repSignName(opts.userId)).trim();
+  if (opts.firstContact && !named) {
+    return { status: "skipped", detail: `No sign name for user ${opts.userId}; not texting` };
+  }
   const content = opts.firstContact
-    ? firstContactMessageBody(opts.customerName)
+    ? firstContactMessageBody(opts.customerName, named || "Jared")
     : buildMessageBody(opts.customerName);
   const result = await sendQuoSms({ from, to, content });
   if (result.ok) {

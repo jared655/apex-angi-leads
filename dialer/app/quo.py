@@ -35,8 +35,32 @@ class QuoError(RuntimeError):
     pass
 
 
+def _proxy_get(path: str, params: dict | None) -> dict:
+    """Read Quo through the Fly API so an employee PC never holds the workspace key."""
+    from . import identity
+
+    session = identity.load_session()
+    if not session or not session.get("token"):
+        raise QuoError("Sign in before reading call history")
+    query = {}
+    for key in ("participant", "participants[]", "from", "to[all]"):
+        if params and params.get(key):
+            query["participant"] = params[key]
+            break
+    headers = {"Authorization": f"Bearer {session['token']}"}
+    url = f"{config.APEX_API_BASE}/quo/{path}"
+    with httpx.Client() as client:
+        response = client.get(url, params=query, headers=headers, timeout=30)
+    if response.status_code >= 400:
+        raise QuoError(f"Quo proxy HTTP {response.status_code}")
+    body = response.json()
+    return body if isinstance(body, dict) else {"data": body}
+
+
 def _get(path: str, params: dict | None = None, timeout: int = 30) -> dict:
     if not config.QUO_API_KEY:
+        if config.QUO_PROXY:
+            return _proxy_get(path, params)
         raise QuoError("QUO_API_KEY is not set")
     last: Exception | None = None
     params = {k: v for k, v in (params or {}).items() if v is not None}

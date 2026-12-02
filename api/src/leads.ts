@@ -3,6 +3,7 @@ import { bumpSyncRevision, db, getSetting, nowIso, setSetting } from "./db.ts";
 import { emit } from "./bus.ts";
 import type { EventRow, LeadPublic, LeadRow, NormalizedLead } from "./types.ts";
 import { findUserById } from "./auth.ts";
+import { redactUnclaimedForReps } from "./flags.ts";
 import { trySendNoAnswerSms, type SmsResult } from "./quo.ts";
 import { captureAngiNotice, captureCustomerEmail } from "./sync/email.ts";
 import { queueSalesRepSync } from "./notionSalesRep.ts";
@@ -92,7 +93,7 @@ function eventsForLead(leadId: string): LeadPublic["events"] {
   }));
 }
 
-export function toPublicLead(row: LeadRow, viewerId?: string): LeadPublic {
+export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: boolean }): LeadPublic {
   const claimed = row.claimed_by ? findUserById(row.claimed_by) : undefined;
   let interview: LeadPublic["interview"] = null;
   if (row.interview_json) {
@@ -103,7 +104,50 @@ export function toPublicLead(row: LeadRow, viewerId?: string): LeadPublic {
     }
   }
 
-  const owned = !row.claimed_by || row.stage === "unclaimed" || row.claimed_by === viewerId;
+  const viewer = viewerId ? findUserById(viewerId) : undefined;
+  const limitUnclaimed =
+    !opts?.full &&
+    redactUnclaimedForReps() &&
+    viewer?.role === "rep" &&
+    (row.stage === "unclaimed" || !row.claimed_by);
+  if (limitUnclaimed) {
+    return {
+      id: row.id,
+      externalId: "",
+      angiUrl: null,
+      customerName: row.customer_name,
+      phone: null,
+      email: null,
+      addressLine1: null,
+      city: null,
+      state: row.state,
+      zip: null,
+      fullAddress: null,
+      service: null,
+      description: null,
+      angiNotice: null,
+      interview: null,
+      source: row.source,
+      callId: null,
+      stage: row.stage,
+      claimedBy: null,
+      claimedByName: null,
+      claimedAt: null,
+      needsFollowUp: false,
+      followUpAt: null,
+      followUpDate: null,
+      followUpSentAt: null,
+      soldAt: null,
+      lostAt: null,
+      createdAt: row.created_at,
+      importedAt: row.imported_at,
+      updatedAt: row.updated_at,
+      events: [],
+    };
+  }
+
+  const seeAll = Boolean(opts?.full);
+  const owned = seeAll || !row.claimed_by || row.stage === "unclaimed" || row.claimed_by === viewerId;
   const events = owned ? eventsForLead(row.id) : [];
 
   return {

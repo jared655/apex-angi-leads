@@ -318,7 +318,10 @@ export async function syncSalesRepForLead(
   fetchImpl: Fetch = fetch,
   opts: { dryRun?: boolean; setContactDates?: boolean } = {}
 ): Promise<SyncOutcome> {
-  const notionUserId = cfg.repMap[userId];
+  const stored = db
+    .prepare("SELECT notion_user_id FROM users WHERE id = ?")
+    .get(userId) as { notion_user_id: string | null } | undefined;
+  const notionUserId = stored?.notion_user_id || cfg.repMap[userId];
   if (!notionUserId) return { kind: "no_mapping" };
   let rows: NotionPage[] = [];
   let matchedBy: "phone" | "name" | "map" = "phone";

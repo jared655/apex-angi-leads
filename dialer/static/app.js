@@ -2316,14 +2316,55 @@
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  // No login screen: local requests are allowed automatically.
-  api("/api/me")
-    .then((me) => {
-      if (me && me.localMode !== undefined) localMode = !!me.localMode;
-      showApp();
-    })
-    .catch((err) => {
-      showApp();
-      if (err && !err.auth) toast(err.message || "Could not reach the dialer.");
-    });
+  let onboardingToken = "";
+  function showEmployeeLogin() {
+    if (!loginScreen || !appScreen) return;
+    loginScreen.classList.remove("hidden");
+    loginScreen.removeAttribute("hidden");
+    appScreen.classList.add("hidden");
+  }
+  async function employeeBoot() {
+    let gate = { required: false, loggedIn: true };
+    try { gate = await api("/api/employee-auth"); } catch (_) {}
+    if (gate.required && !gate.loggedIn) {
+      showEmployeeLogin();
+      const errEl = $("login-error");
+      const signin = $("emp-signin");
+      const join = $("emp-join");
+      const next = $("join-next");
+      const finish = $("join-finish");
+      if (signin) signin.onclick = async () => {
+        try {
+          await api("/api/employee-login", { method: "POST", body: JSON.stringify({ identifier: $("emp-id").value, password: $("emp-pass").value }) });
+          location.reload();
+        } catch (err) { if (errEl) errEl.textContent = err.message || "Could not sign in"; }
+      };
+      if (join) join.onclick = () => { $("login-fields").classList.add("hidden"); $("join-fields").classList.remove("hidden"); };
+      if (next) next.onclick = async () => {
+        try {
+          const started = await api("/api/employee-onboarding", { method: "POST", body: JSON.stringify({ step: "start", name: $("join-name").value, quoNumber: $("join-phone").value, inviteCode: $("join-code").value }) });
+          onboardingToken = started.onboardingToken;
+          $("join-fields").classList.add("hidden");
+          $("pass-fields").classList.remove("hidden");
+        } catch (err) { if (errEl) errEl.textContent = err.message || "Invite check failed"; }
+      };
+      if (finish) finish.onclick = async () => {
+        try {
+          await api("/api/employee-onboarding", { method: "POST", body: JSON.stringify({ step: "finish", onboardingToken, password: $("join-pass").value }) });
+          location.reload();
+        } catch (err) { if (errEl) errEl.textContent = err.message || "Could not create the account"; }
+      };
+      return;
+    }
+    api("/api/me")
+      .then((me) => {
+        if (me && me.localMode !== undefined) localMode = !!me.localMode;
+        showApp();
+      })
+      .catch((err) => {
+        showApp();
+        if (err && !err.auth) toast(err.message || "Could not reach the dialer.");
+      });
+  }
+  employeeBoot();
 })();

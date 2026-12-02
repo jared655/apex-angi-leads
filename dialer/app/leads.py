@@ -126,6 +126,11 @@ def last_no_answer_at(lead: dict) -> datetime | None:
 
 def _apex_login(client: httpx.Client) -> str:
     """Return a bearer token. Prefer Jared's own account when configured."""
+    from . import identity
+
+    employee = identity.session_auth()
+    if employee:
+        return employee[0]
     attempts = []
     if config.APEX_APP_JARED_EMAIL and config.APEX_APP_JARED_PASSWORD:
         attempts.append((config.APEX_APP_JARED_EMAIL, config.APEX_APP_JARED_PASSWORD))
@@ -1065,6 +1070,11 @@ def _transient_network_error(exc: Exception) -> bool:
 
 def _apex_auth(client: httpx.Client, *, jared_only: bool = False) -> tuple[str, dict]:
     """Log in to the Apex app. Claim/status always use Jared's account only."""
+    from . import identity
+
+    employee = identity.session_auth()
+    if employee:
+        return employee
     attempts: list[tuple[str, str, str]] = []
     if config.APEX_APP_JARED_EMAIL and config.APEX_APP_JARED_PASSWORD:
         attempts.append((config.APEX_APP_JARED_EMAIL, config.APEX_APP_JARED_PASSWORD, "jared"))
@@ -1489,6 +1499,32 @@ def _active_via_follow_up(client: httpx.Client, token: str, lead_id: str, note: 
         "smsPossible": False,
         **preview,
     }
+
+
+def post_call_outcome(lead_id: str, action: str, *, note: str | None = None, follow_up_date: str | None = None, client: httpx.Client | None = None) -> dict:
+    """Ask the API to apply the after-call rules. Used when USE_SERVER_OUTCOMES=1."""
+    own = client is None
+    client = client or httpx.Client()
+    try:
+        token, user = _apex_auth(client, jared_only=False)
+        body: dict = {"action": action, "note": note or ""}
+        if follow_up_date:
+            body["date"] = follow_up_date
+        response = client.post(
+            f"{config.APEX_API_BASE}/leads/{lead_id}/call-outcome",
+            json=body,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=45,
+        )
+        data = response.json() if response.content else {}
+        if response.status_code >= 400:
+            return {"ok": False, "error": data.get("error") or f"HTTP {response.status_code}", "user": user}
+        data["ok"] = True
+        data["user"] = user
+        return data
+    finally:
+        if own:
+            client.close()
 
 
 def set_lead_status(lead_id: str, action: str, *, note: str | None = None, follow_up_date: str | None = None, dry_run: bool = False, client: httpx.Client | None = None, skip_sms: bool = False) -> dict:

@@ -1,12 +1,34 @@
 import "dotenv/config";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import httpProxy from "http-proxy";
 import { parse } from "csv-parse/sync";
-import { seedUsers, signToken, toPublicUser, updateDisplayName, savePushToken, verifyLogin, verifyToken, findUserById, listUsers } from "./auth.ts";
+import {
+  assertProductionJwtSecret,
+  findUserById,
+  listUsers,
+  loginIsLimited,
+  loginRateClear,
+  loginRateFail,
+  savePushToken,
+  seedUsers,
+  signToken,
+  toPublicUser,
+  updateDisplayName,
+  verifyLogin,
+  verifyToken,
+} from "./auth.ts";
+import { adminOnly, leadAccess } from "./access.ts";
+import { flagSnapshot } from "./flags.ts";
+import { registerRevamp } from "./revampRoutes.ts";
+import { startCallsTodayScheduler } from "./callsTodayJob.ts";
+import { seedDemoAccount } from "./seedDemo.ts";
 import { db, getSyncRevision } from "./db.ts";
 import { subscribe } from "./bus.ts";
 import {
@@ -61,6 +83,7 @@ import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
 
 seedUsers();
+seedDemoAccount();
 
 const emailsBackfilled = backfillEmailsFromStoredPayloads();
 if (emailsBackfilled) {
@@ -94,7 +117,7 @@ app.use(
   cors({
     origin: "*",
     allowHeaders: ["Content-Type", "Authorization", "X-API-KEY"],
-    allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PATCH", "PUT", "OPTIONS"],
   })
 );
 
@@ -114,7 +137,12 @@ function currentUser(c: { req: { header: (name: string) => string | undefined } 
   if (!payload) return null;
   const user = findUserById(payload.sub);
   if (!user) return null;
+  if (user.status === "disabled" || user.status === "pending") return null;
   return { id: user.id, email: user.email, displayName: user.display_name };
+}
+
+function denyAdmin(userId: string | null): { error: string; status: 401 | 403 } | null {
+  return adminOnly(userId);
 }
 
 function requireUser(c: Parameters<typeof currentUser>[0]): AuthUser {
@@ -133,24 +161,40 @@ app.get("/health", (c) =>
     unclaimed: inboxCount(),
     angi: angiStatus(),
     dialerState: true,
+    flags: flagSnapshot(),
   })
 );
 
 app.post("/auth/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const email = String(body.email || "").trim();
+  const identifier = String(body.identifier || body.email || body.phone || "").trim();
   const password = String(body.password || "");
-  if (!email || !password) return c.json({ error: "Email and password are required" }, 400);
-  const user = verifyLogin(email, password);
-  if (!user) return c.json({ error: "Invalid email or password" }, 401);
-  return c.json({ token: signToken(user), user: toPublicUser(user) });
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  if (!identifier || !password) return c.json({ error: "Login and password are required" }, 400);
+  if (loginIsLimited(identifier, ip)) {
+    return c.json({ error: "Too many login attempts. Try again in a few minutes." }, 429);
+  }
+  const result = verifyLogin(identifier, password);
+  if (!result.ok) {
+    if (result.status === 401) loginRateFail(identifier, ip);
+    const status = result.status;
+    if (status === 400) return c.json({ error: result.error }, 400);
+    if (status === 403) return c.json({ error: result.error }, 403);
+    if (status === 409) return c.json({ error: result.error }, 409);
+    return c.json({ error: result.error }, 401);
+  }
+  loginRateClear(identifier, ip);
+  return c.json({ token: signToken(result.user), user: toPublicUser(result.user, { includeLine: true }) });
 });
 
 app.get("/auth/me", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const row = findUserById(user.id)!;
-  return c.json({ user: toPublicUser(row), teammates: listUsers().map(toPublicUser) });
+  return c.json({
+    user: toPublicUser(row, { includeLine: true }),
+    teammates: listUsers().map((teammate) => toPublicUser(teammate)),
+  });
 });
 
 app.patch("/auth/me", async (c) => {
@@ -286,6 +330,8 @@ app.post("/dialer/locks", async (c) => {
 app.post("/dialer/migrate", async (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const body = await c.req.json().catch(() => ({}));
   const result = migrateFromOffice(user.id, body);
   return c.json(result);
@@ -296,7 +342,9 @@ app.get("/leads/:id", (c) => {
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const lead = getLead(c.req.param("id"));
   if (!lead) return c.json({ error: "Lead not found" }, 404);
-  return c.json({ lead: toPublicLead(lead, user.id) });
+  const access = leadAccess(user.id, lead);
+  if (access === "hidden") return c.json({ error: "Lead not found" }, 404);
+  return c.json({ lead: toPublicLead(lead, user.id, access === "full" ? undefined : undefined) });
 });
 
 app.post("/leads/:id/claim", async (c) => {
@@ -343,6 +391,8 @@ app.post("/leads/:id/follow-up", async (c) => {
 app.post("/followups/run", async (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const dryRun = c.req.query("dryRun") !== "false";
   const result = await runScheduledFollowUps({ dryRun });
   return c.json(result);
@@ -362,6 +412,8 @@ app.post("/webhooks/quo", async (c) => {
 app.get("/automation/status", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   return c.json(automationStatus());
 });
 
@@ -369,6 +421,8 @@ app.get("/automation/status", (c) => {
 app.post("/automation/run", async (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const job = c.req.query("job");
   if (job === "website") return c.json(await runWebsiteLeadsJob());
   if (job === "ic") return c.json(await runIcTextJob());
@@ -459,7 +513,10 @@ app.post("/leads/:id/notes", async (c) => {
 });
 
 app.post("/import/json", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const body = await c.req.json().catch(() => null);
   const leads = normalizeMany(body, "manual-json");
   if (!leads.length) {
@@ -470,7 +527,10 @@ app.post("/import/json", async (c) => {
 });
 
 app.post("/import/csv", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const text = await c.req.text();
   if (!text.trim()) return c.json({ error: "CSV body is empty" }, 400);
   try {
@@ -504,13 +564,19 @@ app.post("/webhooks/angi", async (c) => {
 });
 
 app.post("/sync/angi", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const result = await syncFromAngi();
   return c.json(result, result.ok ? 200 : 422);
 });
 
 app.post("/sync/angi/connect", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const body = await c.req.json().catch(() => ({}));
   let webhookKey = body.webhookKey === undefined ? undefined : body.webhookKey;
   if (webhookKey === "generate") webhookKey = randomBytes(24).toString("hex");
@@ -536,7 +602,10 @@ app.post("/sync/angi/connect", async (c) => {
 });
 
 app.post("/sync/angi/disconnect", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   clearAngiSettings();
   restartAngiPoller();
   return c.json({
@@ -547,15 +616,23 @@ app.post("/sync/angi/disconnect", async (c) => {
 });
 
 app.post("/sync/simulate", async (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   const result = await ingestLeads([buildDemoLead()], "simulate");
   return c.json(result);
 });
 
 app.get("/sync/status", (c) => {
-  if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const blocked = denyAdmin(user.id);
+  if (blocked) return c.json({ error: blocked.error }, blocked.status === 401 ? 401 : 403);
   return c.json(angiStatus());
 });
+
+registerRevamp(app);
 
 app.get("/events", (c) => {
   const token = c.req.query("token") || readBearer(c.req.header("authorization"));
@@ -613,8 +690,31 @@ proxy.on("error", (err, _req, res) => {
   }
 });
 
+const pagesDir = process.env.WEB_PAGES || fileURLToPath(new URL("../web/", import.meta.url));
+const publicPages: Record<string, string> = {
+  "/privacy": "privacy.html",
+  "/privacy/": "privacy.html",
+  "/account/delete": "account-delete.html",
+  "/account/delete/": "account-delete.html",
+  "/admin": "admin.html",
+  "/admin/": "admin.html",
+};
+
 const server = createServer((req, res) => {
   const url = req.url || "/";
+  const pathOnly = url.split("?")[0] || "/";
+  const page = publicPages[pathOnly];
+  if (page) {
+    try {
+      const html = readFileSync(join(pagesDir, page));
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(html);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("Missing page");
+    }
+    return;
+  }
   if (url.startsWith("/api") || url.startsWith("/health")) {
     if (url === "/health") req.url = "/api/health";
     void listener(req, res);
@@ -641,11 +741,15 @@ server.listen(apiPort, listenHost, () => {
   if (proxyEnabled) {
     console.log(`Web preview (proxied Expo) http://127.0.0.1:${apiPort}`);
   }
-  if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
-    console.warn("JWT_SECRET is unset; set it as a Fly/Railway secret before sharing this URL.");
+  try {
+    assertProductionJwtSecret();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
   }
   startAngiPoller();
   startFollowUpScheduler();
+  startCallsTodayScheduler();
   startSalesRepSync();
   startAutomationJobs();
 });

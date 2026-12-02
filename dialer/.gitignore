@@ -4,4 +4,6 @@ __pycache__
 .env
 data/*.sqlite
 data/*.db
+data/employee_session.json
+data/calls-today.log
 .pytest_cache

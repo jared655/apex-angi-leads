@@ -1,0 +1,59 @@
+# Staging Fly app. Do not point production traffic here.
+# Create it only after Jared approves a new app and a copied volume.
+# Secrets (JWT_SECRET, QUO_API_KEY, Notion, Gmail) are set with `fly secrets`, never in this file.
+
+app = "apex-angi-leads-api-staging"
+primary_region = "dfw"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  DATABASE_PATH = "/data/apex.sqlite"
+  NODE_ENV = "production"
+  NODE_OPTIONS = "--experimental-sqlite"
+  PROXY_EXPO_WEB = "0"
+  WEB_PAGES = "/app/web"
+
+  # Live behavior stays off. Shadow the 9 AM plan. Signup can be turned on here first.
+  ADMIN_GUARDS = "1"
+  REDACT_UNCLAIMED = "1"
+  SCOPE_LEADS_TO_OWNER = "1"
+  ADMIN_SEE_ALL = "0"
+  LOGIN_RATE_LIMIT = "1"
+  MULTIUSER_ONBOARDING = "1"
+  ONBOARDING_REQUIRES_APPROVAL = "0"
+  PER_USER_ROUTINES = "log"
+  SERVER_CALLS_TODAY = "0"
+  QUO_FROM_USE_PHONE_NUMBER_ID = "0"
+  SEED_DEMO_ACCOUNT = "0"
+
+  IC_TEXT_MODE = "log"
+  NOTION_ROWS_MODE = "log"
+  WEBSITE_LEADS_MODE = "log"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/api/health"
+
+[[mounts]]
+  source = "angi_data_staging"
+  destination = "/data"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

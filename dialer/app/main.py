@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -194,6 +195,78 @@ async def login(request: Request):
         return JSONResponse({"error": "That password didn't work."}, status_code=401)
     request.session["user"] = {"email": who}
     return {"ok": True, "user": {"email": who}}
+
+
+@app.get("/api/employee-auth")
+def employee_auth():
+    from . import identity
+
+    session = identity.load_session() if identity.employee_required() else None
+    user = (session or {}).get("user")
+    return {
+        "required": identity.employee_required(),
+        "loggedIn": bool(session),
+        "user": user,
+        "envLogin": identity.env_configured(),
+    }
+
+
+@app.post("/api/employee-login")
+async def employee_login(request: Request):
+    from . import identity
+
+    if identity.env_configured() and not config.EMPLOYEE_LOGIN:
+        return {"ok": True, "mode": "env"}
+    body = await request.json()
+    identifier = (body.get("identifier") or body.get("email") or "").strip()
+    password = body.get("password") or ""
+    if not identifier or not password:
+        return JSONResponse({"error": "Enter your Quo number or name, and a password."}, status_code=400)
+    try:
+        with httpx.Client() as client:
+            response = client.post(
+                f"{config.APEX_API_BASE}/auth/login",
+                json={"identifier": identifier, "password": password},
+                timeout=30,
+            )
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"error": f"Could not reach APEX: {type(exc).__name__}"}, status_code=502)
+    data = response.json() if response.content else {}
+    if response.status_code >= 400 or not data.get("token"):
+        return JSONResponse({"error": data.get("error") or "That login didn't work."}, status_code=401)
+    identity.save_session(data["token"], data.get("user") or {})
+    identity.apply_line(data.get("user") or {})
+    return {"ok": True, "user": data.get("user")}
+
+
+@app.post("/api/employee-onboarding")
+async def employee_onboarding(request: Request):
+    body = await request.json()
+    step = body.get("step") or "start"
+    path = "/auth/onboarding/start" if step == "start" else "/auth/onboarding/finish"
+    payload = {k: v for k, v in body.items() if k != "step"}
+    try:
+        with httpx.Client() as client:
+            response = client.post(f"{config.APEX_API_BASE}{path}", json=payload, timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"error": f"Could not reach APEX: {type(exc).__name__}"}, status_code=502)
+    data = response.json() if response.content else {}
+    if response.status_code >= 400:
+        return JSONResponse({"error": data.get("error") or "Onboarding failed."}, status_code=response.status_code)
+    if data.get("token"):
+        from . import identity
+
+        identity.save_session(data["token"], data.get("user") or {})
+        identity.apply_line(data.get("user") or {})
+    return data
+
+
+@app.post("/api/employee-logout")
+def employee_logout():
+    from . import identity
+
+    identity.clear_session()
+    return {"ok": True}
 
 
 @app.post("/api/logout")

@@ -55,7 +55,12 @@
     "extra": {
       "privacyPolicyUrl": "https://apex-angi-leads-api.fly.dev/privacy",
       "accountDeletionUrl": "https://apex-angi-leads-api.fly.dev/account/delete",
-      "distribution": "private"
-    }
+      "distribution": "private",
+      "router": {},
+      "eas": {
+        "projectId": "f8a3c562-53f1-45c9-a3ee-186523a43b51"
+      }
+    },
+    "owner": "jared38888"
   }
 }

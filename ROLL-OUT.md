@@ -86,7 +86,7 @@ The 8:30 Windows task can stay as a second pass. The server job and the task sha
 
 ## 4. Employee app (do not submit)
 
-There is no App Store listing and no Play Store listing. Admins text a private link from `/admin`.
+There is no App Store listing and no Play Store listing. Admins text a private link from `/admin`. The same accounts can open the web dialer at `https://apex-angi-leads-api.fly.dev/dialer` (served by this API; no extra deploy). The Windows dialer is unchanged.
 
 ### What the repo already uses (do not change it)
 

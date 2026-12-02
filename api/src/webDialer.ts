@@ -1,0 +1,283 @@
+import { findUserById } from "./auth.ts";
+import { getCallsToday } from "./dialerState.ts";
+import { leadAccess } from "./access.ts";
+import {
+  getLead,
+  listArchive,
+  listMine,
+  listNoAnswer,
+  listUnclaimed,
+  toPublicLead,
+} from "./leads.ts";
+import { applyCallOutcome } from "./outcomes.ts";
+import { claimLead } from "./leads.ts";
+import { normalizePhone } from "./quo.ts";
+import { quoProxyList } from "./quoLookup.ts";
+import type { LeadPublic } from "./types.ts";
+
+export type DialerLead = {
+  id: string;
+  name: string;
+  state: string | null;
+  phone?: string | null;
+  e164?: string | null;
+  email?: string | null;
+  address?: string | null;
+  scope?: string | null;
+  description?: string | null;
+  stage?: string;
+  listName: string;
+  needsFollowUp?: boolean;
+  followUpDate?: string | null;
+  lastNote?: string | null;
+  manualCallOk?: boolean;
+  doNotContact?: boolean;
+  recentMessages?: Array<{ direction?: string; text?: string; at?: string; kind?: string }>;
+};
+
+type Session = {
+  phase: string;
+  running: boolean;
+  dialList: string;
+  selectedId: string | null;
+  current: DialerLead | null;
+  card: DialerLead | null;
+  awaitingStatus: boolean;
+  singleCall: boolean;
+  lastStatusResult: Record<string, unknown> | null;
+  autoLost: Record<string, unknown> | null;
+  todayLog: Array<Record<string, unknown>>;
+};
+
+const sessions = new Map<string, Session>();
+
+function sessionFor(userId: string): Session {
+  let row = sessions.get(userId);
+  if (!row) {
+    row = {
+      phase: "idle",
+      running: false,
+      dialList: "no_answer",
+      selectedId: null,
+      current: null,
+      card: null,
+      awaitingStatus: false,
+      singleCall: false,
+      lastStatusResult: null,
+      autoLost: null,
+      todayLog: [],
+    };
+    sessions.set(userId, row);
+  }
+  return row;
+}
+
+export function resetWebDialerSessions(): void {
+  sessions.clear();
+}
+
+function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLead {
+  if (limited) {
+    return {
+      id: lead.id,
+      name: lead.customerName,
+      state: lead.state,
+      listName: "unclaimed",
+      stage: "unclaimed",
+      manualCallOk: false,
+    };
+  }
+  const note = lead.events?.find((event) => event.note)?.note || null;
+  const phone = lead.phone;
+  return {
+    id: lead.id,
+    name: lead.customerName,
+    state: lead.state,
+    phone,
+    e164: normalizePhone(phone),
+    email: lead.email,
+    address: lead.fullAddress,
+    scope: lead.service,
+    description: lead.description,
+    stage: lead.stage,
+    listName,
+    needsFollowUp: lead.needsFollowUp,
+    followUpDate: lead.followUpDate,
+    lastNote: note,
+    manualCallOk: Boolean(normalizePhone(phone)),
+    doNotContact: false,
+  };
+}
+
+export function dialerLists(userId: string) {
+  const calls = new Set(Object.keys(getCallsToday(userId).members || {}));
+  const mine = listMine(userId);
+  const follow = mine.filter((lead) => lead.needsFollowUp && !calls.has(lead.id)).map((lead) => mapLead(lead, "follow_ups", false));
+  const today = mine.filter((lead) => calls.has(lead.id)).map((lead) => mapLead(lead, "calls_today", false));
+  const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false));
+  return {
+    unclaimed: listUnclaimed(userId).map((lead) => mapLead(lead, "unclaimed", true)),
+    calls_today: today,
+    no_answer: listNoAnswer(userId).map((lead) => mapLead(lead, "no_answer", false)),
+    follow_ups: follow,
+    active,
+    sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),
+    lost: listArchive(userId, "lost").map((lead) => mapLead(lead, "lost", false)),
+  };
+}
+
+function findListed(userId: string, leadId: string): DialerLead | null {
+  const lists = dialerLists(userId);
+  for (const rows of Object.values(lists)) {
+    const hit = rows.find((lead) => lead.id === leadId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function cardFor(userId: string, lead: DialerLead): Promise<DialerLead> {
+  const user = findUserById(userId);
+  const history = await quoProxyList("messages", user?.quo_phone_number_id || "", lead.e164 || lead.phone || null);
+  const recentMessages = (history.data as Array<Record<string, unknown>>).map((row) => ({
+    kind: "text",
+    direction: String(row.direction || "outgoing"),
+    text: String(row.text || row.body || ""),
+    at: String(row.createdAt || row.at || new Date().toISOString()),
+  }));
+  return { ...lead, recentMessages };
+}
+
+export async function webDialerSnapshot(userId: string) {
+  const session = sessionFor(userId);
+  const user = findUserById(userId);
+  const lists = dialerLists(userId);
+  const counts = Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.length]));
+  let current = session.current;
+  if (current) current = findListed(userId, current.id) || current;
+  const tel = current?.e164 ? `tel:${current.e164}` : null;
+  if (session.phase === "ringing" && current?.e164 && user?.quo_phone_number_id) {
+    const calls = await quoProxyList("calls", user.quo_phone_number_id, current.e164);
+    const answered = (calls.data as Array<Record<string, unknown>>).some((row) => {
+      const status = String(row.status || row.state || "").toLowerCase();
+      return status === "answered" || status === "completed" || status === "in-progress";
+    });
+    if (answered) session.phase = "answered";
+  }
+  return {
+    running: session.running,
+    phase: session.phase,
+    current,
+    card: session.card,
+    call: null,
+    dialUrlPhone: tel,
+    dialUrlDesktop: tel,
+    countdownLeft: null,
+    manualHold: false,
+    queue: lists[session.dialList as keyof typeof lists] || [],
+    queueLength: (lists[session.dialList as keyof typeof lists] || []).length,
+    skippedCount: 0,
+    skippedLeads: [],
+    dialList: session.dialList,
+    lists,
+    counts,
+    singleCall: session.singleCall,
+    awaitingStatus: session.awaitingStatus,
+    newUnclaimed: [],
+    loginUser: user ? { id: user.id, name: user.display_name, displayName: user.display_name } : null,
+    selectedId: session.selectedId,
+    lastStatusResult: session.lastStatusResult,
+    statusResult: session.lastStatusResult,
+    autoLost: session.autoLost,
+    lastError: null,
+    dryRun: false,
+    localMode: false,
+    quoConfigured: true,
+    todayLog: session.todayLog,
+    inboundPopup: null,
+  };
+}
+
+export async function webDialerLead(userId: string, leadId: string) {
+  const row = getLead(leadId);
+  if (!row) return { error: "Lead not found", status: 404 as const };
+  const access = leadAccess(userId, row);
+  if (access === "hidden") return { error: "Lead not found", status: 404 as const };
+  const limited = access !== "full" || row.stage === "unclaimed";
+  const pub = toPublicLead(row, userId);
+  const lead = mapLead(pub, row.stage === "unclaimed" ? "unclaimed" : "active", limited || row.stage === "unclaimed");
+  const card = limited ? lead : await cardFor(userId, lead);
+  return { lead, card, bucket: lead.listName, bucketLabel: lead.listName, limited, readOnly: false };
+}
+
+export async function webDialerClaim(userId: string, leadId: string) {
+  const result = claimLead(leadId, userId);
+  if (!result.ok) return { error: "This lead was already claimed", status: 409 as const };
+  const session = sessionFor(userId);
+  const lead = mapLead(result.lead, "active", false);
+  session.current = lead;
+  session.selectedId = lead.id;
+  session.dialList = "active";
+  session.phase = "idle";
+  return webDialerSnapshot(userId);
+}
+
+export async function webDialerCall(userId: string, leadId: string) {
+  const lead = findListed(userId, leadId);
+  if (!lead?.e164) return { error: "This lead has no phone number", status: 400 as const };
+  const session = sessionFor(userId);
+  session.current = lead;
+  session.selectedId = leadId;
+  session.singleCall = true;
+  session.phase = "ringing";
+  session.awaitingStatus = true;
+  session.card = await cardFor(userId, lead);
+  session.todayLog.unshift({ name: lead.name, outcome: "dialed", ts: new Date().toISOString(), direction: "outgoing" });
+  return webDialerSnapshot(userId);
+}
+
+export async function webDialerStatus(
+  userId: string,
+  body: { action?: string; leadId?: string; note?: string; date?: string }
+) {
+  const leadId = String(body.leadId || sessionFor(userId).selectedId || "");
+  if (!leadId) return { error: "No lead to update", status: 400 as const };
+  const result = await applyCallOutcome(leadId, userId, {
+    action: body.action,
+    note: body.note,
+    date: body.date,
+  });
+  if ("error" in result) return result;
+  const session = sessionFor(userId);
+  session.lastStatusResult = result as unknown as Record<string, unknown>;
+  session.autoLost = result.autoLost
+    ? { name: result.lead.customerName, attempts: result.attempts, leadId }
+    : null;
+  session.awaitingStatus = false;
+  session.phase = "idle";
+  session.singleCall = false;
+  session.current = null;
+  const snap = await webDialerSnapshot(userId);
+  return { ...snap, statusResult: result };
+}
+
+export function webDialerSelect(userId: string, leadId: string, list?: string) {
+  const session = sessionFor(userId);
+  if (list) session.dialList = list;
+  if (leadId) {
+    session.selectedId = leadId;
+    const lead = findListed(userId, leadId);
+    if (lead) session.current = lead;
+  }
+  return webDialerSnapshot(userId);
+}
+
+export async function webDialerRunning(userId: string, running: boolean) {
+  const session = sessionFor(userId);
+  session.running = running;
+  if (!running) {
+    session.phase = "idle";
+    session.awaitingStatus = false;
+    session.singleCall = false;
+  }
+  return webDialerSnapshot(userId);
+}

@@ -4,11 +4,14 @@ import {
   createEmployeeAccount,
   deleteOwnAccount,
   findUserById,
+  loginIsLimited,
   loginRateClear,
+  loginRateFail,
   readOnboardingToken,
   signOnboardingToken,
   signToken,
   toPublicUser,
+  verifyLogin,
   verifyToken,
 } from "./auth.ts";
 import { adminOnly, leadAccess } from "./access.ts";
@@ -34,6 +37,16 @@ import {
   testFlightUrl,
 } from "./appInvites.ts";
 import { getSetting } from "./db.ts";
+import {
+  dialerLists,
+  webDialerCall,
+  webDialerClaim,
+  webDialerLead,
+  webDialerRunning,
+  webDialerSelect,
+  webDialerSnapshot,
+  webDialerStatus,
+} from "./webDialer.ts";
 import { onboardingEnabled } from "./flags.ts";
 import { getLead, toPublicLead } from "./leads.ts";
 import { applyCallOutcome } from "./outcomes.ts";
@@ -321,6 +334,167 @@ export function registerRevamp(app: Hono): void {
       return c.json({ error: result.error }, 403);
     }
     return c.json({ invite: result.invite, link: result.link });
+  });
+
+  app.get("/web-dialer/employee-auth", (c) => {
+    const user = userFrom(c);
+    return c.json({ required: true, loggedIn: Boolean(user), user: user ? { id: user.id, name: user.display_name } : null });
+  });
+
+  app.post("/web-dialer/employee-login", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const identifier = String(body.identifier || "").trim();
+    const password = String(body.password || "");
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    if (loginIsLimited(identifier, ip)) return c.json({ error: "Too many login attempts. Try again in a few minutes." }, 429);
+    const result = verifyLogin(identifier, password);
+    if (!result.ok) {
+      if (result.status === 401) loginRateFail(identifier, ip);
+      return c.json({ error: result.error }, result.status === 403 ? 403 : 401);
+    }
+    loginRateClear(identifier, ip);
+    return c.json({ token: signToken(result.user), user: { id: result.user.id, name: result.user.display_name } });
+  });
+
+  app.post("/web-dialer/employee-onboarding", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    if (body.step === "finish") {
+      const profile = readOnboardingToken(String(body.onboardingToken || ""));
+      if (!profile) return c.json({ error: "Onboarding session expired. Start again." }, 401);
+      const created = createEmployeeAccount(profile, String(body.password || ""));
+      if (!created.ok) return c.json({ error: created.error }, created.status === 400 ? 400 : 403);
+      if (created.pending) return c.json({ pending: true, message: "Waiting for an admin to approve this account." });
+      return c.json({ token: signToken(created.user), user: { id: created.user.id, name: created.user.display_name } });
+    }
+    const invite = assertInvite(String(body.inviteCode || ""));
+    if (!invite.ok) return c.json({ error: invite.error }, invite.status === 401 ? 401 : 403);
+    const line = await lookupQuoLine(String(body.quoNumber || ""));
+    if ("error" in line) return c.json({ error: line.error }, 400);
+    return c.json({
+      onboardingToken: signOnboardingToken({
+        name: String(body.name || ""),
+        quoNumber: line.quoNumber,
+        phoneNumberId: line.phoneNumberId,
+        quoUserId: line.quoUserId,
+      }),
+    });
+  });
+
+  app.get("/web-dialer/state", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerSnapshot(user.id));
+  });
+
+  app.post("/web-dialer/refresh", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json({ state: await webDialerSnapshot(user.id) });
+  });
+
+  app.post("/web-dialer/dial-list", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await webDialerSelect(user.id, "", String(body.list || "no_answer")));
+  });
+
+  app.post("/web-dialer/select", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await webDialerSelect(user.id, String(body.leadId || "")));
+  });
+
+  app.post("/web-dialer/claim", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await webDialerClaim(user.id, String(body.leadId || ""));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.post("/web-dialer/call-one", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await webDialerCall(user.id, String(body.leadId || ""));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.post("/web-dialer/set-status", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await webDialerStatus(user.id, body);
+    if ("error" in result) return c.json({ error: result.error }, result.status === 409 ? 409 : 400);
+    return c.json(result);
+  });
+
+  app.post("/web-dialer/confirm-dial", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerSnapshot(user.id));
+  });
+
+  app.post("/web-dialer/start", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerRunning(user.id, true));
+  });
+
+  app.post("/web-dialer/stop", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerRunning(user.id, false));
+  });
+
+  app.post("/web-dialer/skip", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerSnapshot(user.id));
+  });
+
+  app.post("/web-dialer/skip-status", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerSnapshot(user.id));
+  });
+
+  app.post("/web-dialer/cancel-countdown", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await webDialerSnapshot(user.id));
+  });
+
+  app.get("/web-dialer/search", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const q = (c.req.query("q") || "").toLowerCase();
+    const lists = dialerLists(user.id);
+    const hits = Object.values(lists).flat().filter((lead) => `${lead.name} ${lead.phone || ""} ${lead.state || ""}`.toLowerCase().includes(q));
+    return c.json({ leads: hits.slice(0, 20) });
+  });
+
+  app.get("/web-dialer/lead/:id", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const result = await webDialerLead(user.id, c.req.param("id"));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.get("/web-dialer/me", (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    return c.json({
+      user: { id: user.id, name: user.display_name },
+      localMode: false,
+      quoConfigured: true,
+      fromNumber: user.quo_number,
+    });
   });
 
   app.post("/admin/import/preview", async (c) => {

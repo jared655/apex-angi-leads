@@ -15,7 +15,6 @@ primary_region = "dfw"
   ADMIN_GUARDS = "1"
   REDACT_UNCLAIMED = "1"
   SCOPE_LEADS_TO_OWNER = "1"
-  ADMIN_SEE_ALL = "0"
   LOGIN_RATE_LIMIT = "1"
   # Jared asked for these on in the same production deploy. No calls were in progress.
   MULTIUSER_ONBOARDING = "1"

@@ -116,7 +116,7 @@ def test_dry_run_claim_and_status_never_use_the_network():
     assert na["path"] == "/leads/L1/no-answer"
     assert na["smsPossible"] is True
     assert na["asUser"] == "user_jared"
-    assert "apex-angi-leads-api" in na["url"]
+    assert na["url"].startswith("http://127.0.0.1:9/api/")
 
     fu = set_lead_status("L1", "follow_up", dry_run=True, client=boom)
     assert fu["ok"] and fu["dryRun"]

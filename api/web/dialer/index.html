@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c1222" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Apex Dialer" />
+  <title>Apex Dialer</title>
+  <link rel="manifest" href="/dialer/manifest.json" />
+  <link rel="icon" href="/dialer/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/dialer/icon.svg" />
+  <link rel="stylesheet" href="/dialer/styles.css?v=1" />
+</head>
+<body>
+  <div class="toast" id="toast"></div>
+
+  <section id="login-screen" class="hidden" hidden>
+    <div class="login-card">
+      <div class="brand"><img src="/dialer/icon.svg" alt="" /><h1>Apex Dialer</h1></div>
+      <p class="sub" id="login-sub">Sign in with your Quo number or name. The Quo key stays on the server.</p>
+      <div id="login-fields">
+        <label>Quo number or name</label>
+        <input id="emp-id" type="text" autocomplete="username" />
+        <label>Password</label>
+        <input id="emp-pass" type="password" autocomplete="current-password" />
+        <button class="btn btn-gold" id="emp-signin" type="button">Sign in</button>
+        <button class="btn btn-link" id="emp-join" type="button">New employee</button>
+      </div>
+      <div id="join-fields" class="hidden">
+        <label>Your name</label>
+        <input id="join-name" type="text" />
+        <label>Your Quo number</label>
+        <input id="join-phone" type="text" />
+        <label>Invite code</label>
+        <input id="join-code" type="text" />
+        <button class="btn btn-gold" id="join-next" type="button">Check invite</button>
+      </div>
+      <div id="pass-fields" class="hidden">
+        <label>Create a password</label>
+        <input id="join-pass" type="password" />
+        <button class="btn btn-gold" id="join-finish" type="button">Create password</button>
+      </div>
+      <p id="login-error" class="sub"></p>
+    </div>
+  </section>
+
+  <section id="app-screen">
+    <header class="topbar">
+      <div class="left">
+        <img src="/dialer/icon.svg" alt="" />
+        <h1>Apex Dialer</h1>
+      </div>
+      <div class="pills">
+        <span class="pill" id="run-pill">Stopped</span>
+        <span class="pill" id="device-pill">This PC</span>
+      </div>
+    </header>
+
+    <main class="main">
+      <div class="search-wrap" id="search-wrap">
+        <form class="search-box" id="search-form" role="search" autocomplete="off" onsubmit="return false;">
+          <span class="search-icon" aria-hidden="true">&#128269;</span>
+          <input type="search" id="lead-search" inputmode="search" autocomplete="off" spellcheck="false" placeholder="Search a phone number or name" aria-label="Search leads by phone number or name" />
+          <button class="search-clear hidden" type="button" id="search-clear" aria-label="Clear search" title="Clear">&times;</button>
+        </form>
+        <div class="search-results hidden" id="search-results" role="listbox"></div>
+      </div>
+
+      <div class="hero" id="hero">
+        <p class="kicker" id="kicker">Ready</p>
+        <h2 id="lead-name">Your leads</h2>
+        <p class="meta" id="lead-meta">Pick a list, then press Start Dialer — or click any lead and press Call to reach just that person. Calls open in the Quo desktop app from (435) 990-3556. Their info pops up before you call, stays open during the call, and a Windows notification appears if they pick up.</p>
+        <p class="scope" id="lead-scope"></p>
+        <div class="countdown-wrap hidden" id="countdown-wrap">
+          <div class="countdown-num" id="countdown-num">5</div>
+          <div class="countdown-label" id="countdown-label">Calling next — tap Hold to wait</div>
+        </div>
+        <button class="call-cta btn" id="call-cta" type="button">Tap to call</button>
+        <div class="auto-lost-banner hidden" id="auto-lost-banner"></div>
+        <div class="row-actions" id="lead-actions"></div>
+        <div class="move-to hidden" id="move-to">
+          <p class="move-to-label">Move to</p>
+          <div class="move-to-btns">
+            <button class="btn" type="button" id="move-active">Active</button>
+            <button class="btn btn-status-na hidden" type="button" id="move-fu-no-answer">No answer</button>
+            <button class="btn btn-status-na" type="button" id="move-no-answer">Didn't Answer</button>
+            <button class="btn btn-status-fu" type="button" id="move-follow-up">Follow Up</button>
+            <button class="btn btn-status-sold" type="button" id="move-sold">Sold</button>
+            <button class="btn btn-status-lost" type="button" id="move-lost">Lost Job</button>
+          </div>
+          <p class="move-to-hint" id="move-to-hint">Updates the Apex app after you confirm. Does not place a call or count as a no-answer attempt. <strong>No answer</strong> (Follow Up leads only) keeps them in Follow Up, adds one to the No answer counter, and sets the callback for the next business day. Nothing is texted now. Move to Didn't Answer sends the usual app text (you'll be told before it goes). Follow Up texts at 9:00 AM Mountain Time on the date you pick — nothing is sent now. People on the never-text list are not texted.</p>
+        </div>
+        <div id="status-pick-home">
+        <div class="status-pick hidden" id="status-pick">
+          <div id="status-pick-main">
+            <p class="status-pick-title">How should this lead be marked?</p>
+            <p class="status-pick-sub" id="status-pick-sub">The auto-dial countdown is paused until you choose, or skip.</p>
+            <div class="status-pick-btns">
+              <button class="btn btn-status-na hidden" type="button" id="btn-status-fu-na">No answer</button>
+              <button class="btn btn-status-na" type="button" id="btn-status-na">Didn't Answer</button>
+              <button class="btn btn-status-fu" type="button" id="btn-status-fu">Follow Up</button>
+              <button class="btn btn-status-sold" type="button" id="btn-status-sold">Sold</button>
+              <button class="btn btn-status-lost" type="button" id="btn-status-lost">Lost Job</button>
+            </div>
+            <p class="status-pick-hint">On Follow Up leads, <strong>No answer</strong> keeps them in Follow Up, counts the miss, and sets the callback for the next business day. Nothing is texted now. Didn't Answer uses the same Apex app action as your phone — it also may send the usual follow-up text and counts toward the 5-attempt Lost Job rule. Follow Up lets you pick a date; the phone app will text them at 9:00 AM Mountain Time on that day. Sold and Lost Job also update the Apex app — you'll be asked to confirm, and neither sends a text.</p>
+            <button class="btn btn-link" type="button" id="btn-status-skip">Skip — leave status unchanged</button>
+          </div>
+          <div class="fu-form hidden" id="fu-form">
+            <p class="status-pick-title">Schedule a follow-up</p>
+            <p class="status-pick-sub">Same as the phone app — they'll get a text at 9:00 AM Mountain Time on this date.</p>
+            <label for="fu-date">Follow-up date</label>
+            <input type="date" id="fu-date" required />
+            <div class="fu-chips" id="fu-chips"></div>
+            <label for="fu-note">Note <span class="optional">(optional)</span></label>
+            <input type="text" id="fu-note" maxlength="400" placeholder="Optional note" />
+            <p class="err hidden" id="fu-date-err">Pick today or a future date.</p>
+            <div class="status-pick-btns">
+              <button class="btn btn-status-fu" type="button" id="btn-fu-confirm">Schedule Follow Up</button>
+              <button class="btn btn-dark" type="button" id="btn-fu-cancel">Back</button>
+            </div>
+          </div>
+          <div class="hard-confirm hidden" id="hard-confirm">
+            <p class="status-pick-title" id="hard-confirm-title">Are you sure?</p>
+            <p class="status-pick-sub" id="hard-confirm-sub">This also updates the Apex phone app and is hard to undo.</p>
+            <label for="hard-confirm-note">Note <span class="optional">(optional)</span></label>
+            <input type="text" id="hard-confirm-note" maxlength="400" placeholder="Optional note" />
+            <div class="status-pick-btns">
+              <button class="btn" type="button" id="btn-hard-confirm">Confirm</button>
+              <button class="btn btn-dark" type="button" id="btn-hard-cancel">Back</button>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <div class="preload hidden" id="preload">
+        <h3>Client info</h3>
+        <div id="preload-body"></div>
+      </div>
+
+      <div class="panel new-leads" id="new-leads-panel">
+        <div class="panel-head">
+          <h3>New Leads <span id="new-leads-count"></span></h3>
+          <span class="quiet">Unclaimed inbox — refreshes automatically</span>
+        </div>
+        <div class="new-leads-banner hidden" id="new-leads-banner">A new lead just arrived.</div>
+        <div class="list" id="new-leads-list"><div class="empty">No unclaimed leads right now.</div></div>
+      </div>
+
+      <div class="list-tabs" id="list-tabs" role="tablist">
+        <button class="tab" type="button" data-list="calls_today" role="tab" aria-selected="false" title="Follow Ups scheduled for today, moved here every morning at 8:30">Calls for Today <span class="tab-count" id="count-calls_today">0</span></button>
+        <button class="tab on" type="button" data-list="no_answer" role="tab" aria-selected="true">Didn't Answer <span class="tab-count" id="count-no_answer">0</span></button>
+        <button class="tab" type="button" data-list="follow_ups" role="tab" aria-selected="false">Follow Ups <span class="tab-count" id="count-follow_ups">0</span></button>
+        <button class="tab" type="button" data-list="active" role="tab" aria-selected="false">Active <span class="tab-count" id="count-active">0</span></button>
+        <button class="tab" type="button" data-list="sold" role="tab" aria-selected="false">Sold <span class="tab-count" id="count-sold">0</span></button>
+        <button class="tab" type="button" data-list="lost" role="tab" aria-selected="false">Lost <span class="tab-count" id="count-lost">0</span></button>
+      </div>
+      <p class="tab-hint" id="tab-hint">Start Dialer will work through this list. Click a lead, then Call — their full info pops up before the call starts, and closes automatically when the next call begins.</p>
+
+      <div class="cols">
+        <div class="panel">
+          <h3><span id="list-title">Didn't Answer</span> <span id="queue-count"></span></h3>
+          <div class="list" id="queue-list"><div class="empty">Loading leads…</div></div>
+        </div>
+        <div class="panel">
+          <h3>Today's calls</h3>
+          <div class="list" id="log-list"><div class="empty">Nothing yet today.</div></div>
+        </div>
+      </div>
+
+      <details class="setup">
+        <summary>Setup on this device</summary>
+        <ol id="setup-steps">
+          <li>Use the <strong>Apex Dialer</strong> desktop shortcut (or the Start menu entry) to open this page. If the server is already running, the shortcut just opens the browser.</li>
+          <li>Set the Quo desktop app as the default app for <code>tel:</code> links: Windows Settings → Apps → Default apps, then search for <code>tel</code>.</li>
+          <li>Allow notifications when asked, so a Windows notification appears if they pick up.</li>
+          <li>This copy runs on this computer only. Answer detection is by checking Quo every two seconds (no webhook setup needed). Stay on this page while you call so the client card can pop up before each call.</li>
+        </ol>
+        <div class="row-actions" style="margin-top:10px">
+          <button class="btn btn-dark" type="button" id="btn-refresh">Refresh list</button>
+          <button class="btn btn-dark hidden" type="button" id="btn-webhook">Connect Quo call updates</button>
+          <button class="btn btn-dark" type="button" id="btn-notify">Enable notifications</button>
+        </div>
+      </details>
+    </main>
+
+    <div class="dock">
+      <button class="btn btn-call-one" id="call-one" type="button" disabled>Call</button>
+      <button class="btn btn-start" id="toggle" type="button">Start Dialer</button>
+    </div>
+  </section>
+
+  <div id="lead-viewer" role="dialog" aria-modal="true" aria-labelledby="lv-name">
+    <div class="lv-card">
+      <div class="lv-banner">
+        <div class="lv-title">
+          <div class="lv-kicker" id="lv-kicker">Lead</div>
+          <div class="lv-name" id="lv-name">—</div>
+        </div>
+        <button class="close-x" type="button" id="lv-close-x" aria-label="Close" title="Close">&times;</button>
+      </div>
+      <div class="lv-actions hidden" id="lv-actions">
+        <p class="move-to-label">Move to</p>
+        <div class="move-to-btns" id="lv-action-btns">
+          <button class="btn btn-status-fu" type="button" id="lv-fu">Follow Up</button>
+          <button class="btn btn-status-na hidden" type="button" id="lv-fu-na">No answer</button>
+          <button class="btn btn-status-na" type="button" id="lv-na">Didn't Answer</button>
+          <button class="btn btn-dark" type="button" id="lv-vm">Voicemail</button>
+          <button class="btn" type="button" id="lv-active">Active</button>
+          <button class="btn btn-status-sold" type="button" id="lv-sold">Sold</button>
+          <button class="btn btn-status-lost" type="button" id="lv-lost">Lost Job</button>
+        </div>
+        <p class="move-to-hint" id="lv-hint">Opening this card does not place a call. Changes update the Apex app only after you confirm, and never count as a 5-strike no-answer attempt or move the dial queue. <strong>No answer</strong> on a Follow Up lead keeps them in Follow Up, adds one to that lead's No answer counter, and sets the callback for the next business day. Nothing is texted now.</p>
+      </div>
+      <div class="lv-confirm hidden" id="lv-confirm">
+        <div class="fu-form hidden" id="lv-fu-form">
+          <p class="status-pick-title">Schedule a follow-up</p>
+          <p class="status-pick-sub">Same as the phone app. They'll get a text at 9:00 AM Mountain Time on this date. Nothing is sent now.</p>
+          <label for="lv-fu-date">Follow-up date</label>
+          <input type="date" id="lv-fu-date" required />
+          <div class="fu-chips" id="lv-fu-chips"></div>
+          <label for="lv-fu-note">Note <span class="optional">(optional)</span></label>
+          <input type="text" id="lv-fu-note" maxlength="400" placeholder="Optional note" />
+          <p class="err hidden" id="lv-fu-err">Pick today or a future date.</p>
+          <div class="status-pick-btns">
+            <button class="btn btn-status-fu" type="button" id="lv-fu-confirm">Schedule Follow Up</button>
+            <button class="btn btn-dark" type="button" id="lv-fu-cancel">Back</button>
+          </div>
+        </div>
+        <div class="hard-confirm hidden" id="lv-hard">
+          <p class="status-pick-title" id="lv-hard-title">Are you sure?</p>
+          <p class="status-pick-sub" id="lv-hard-sub">This also updates the Apex phone app.</p>
+          <label for="lv-hard-note" class="lv-label">Note <span class="optional">(optional)</span></label>
+          <input type="text" id="lv-hard-note" maxlength="400" placeholder="Optional note" />
+          <p class="err hidden" id="lv-hard-err"></p>
+          <div class="status-pick-btns">
+            <button class="btn" type="button" id="lv-hard-confirm">Confirm</button>
+            <button class="btn btn-dark" type="button" id="lv-hard-cancel">Back</button>
+          </div>
+        </div>
+      </div>
+      <div class="lv-body" id="lv-body"></div>
+      <div class="overlay-close-row">
+        <button class="btn btn-close-card" type="button" id="lv-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="answered-overlay" role="dialog" aria-modal="true" aria-labelledby="answered-who">
+    <div class="answered-card">
+      <div class="answered-banner">
+        <div>
+          <h2>Answered</h2>
+          <div class="who" id="answered-who">—</div>
+        </div>
+        <button class="close-x" type="button" id="answered-close-x" aria-label="Close" title="Close">×</button>
+      </div>
+      <div class="overlay-actions" id="outbound-actions">
+        <button class="btn btn-dark" type="button" id="mark-voicemail">This is voicemail</button>
+        <button class="btn btn-dark" type="button" id="mark-answered">Keep this card open</button>
+      </div>
+      <div class="overlay-actions inbound-actions hidden" id="inbound-actions">
+        <p class="inbound-hint" id="inbound-hint">They called you. Update this lead when you're ready — nothing is changed until you confirm.</p>
+        <button class="btn btn-status-na" type="button" id="inbound-na">Didn't Answer</button>
+        <button class="btn btn-status-fu" type="button" id="inbound-fu">Follow Up</button>
+        <button class="btn btn-status-sold" type="button" id="inbound-sold">Sold</button>
+        <button class="btn btn-status-lost" type="button" id="inbound-lost">Lost Job</button>
+      </div>
+      <div class="overlay-actions unknown-actions hidden" id="unknown-actions">
+        <button class="btn btn-dark" type="button" id="copy-inbound-number">Copy number</button>
+      </div>
+      <div class="answered-body" id="answered-body"></div>
+      <div class="overlay-close-row">
+        <button class="btn btn-close-card" type="button" id="answered-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/dialer/dial_helpers.js?v=1"></script>
+  <script src="/dialer/app.js?v=1"></script>
+</body>
+</html>

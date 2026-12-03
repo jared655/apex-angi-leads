@@ -44,6 +44,10 @@ type Session = {
   card: DialerLead | null;
   awaitingStatus: boolean;
   singleCall: boolean;
+  /* Leads already dialed or skipped during this Start Dialer run, so a lead that
+     stays in the same list after an outcome (Didn't Answer) is not redialed. */
+  dialed: Set<string>;
+  skipped: Set<string>;
   lastStatusResult: Record<string, unknown> | null;
   autoLost: Record<string, unknown> | null;
   todayLog: Array<Record<string, unknown>>;
@@ -63,6 +67,8 @@ function sessionFor(userId: string): Session {
       card: null,
       awaitingStatus: false,
       singleCall: false,
+      dialed: new Set(),
+      skipped: new Set(),
       lastStatusResult: null,
       autoLost: null,
       todayLog: [],
@@ -147,6 +153,45 @@ async function cardFor(userId: string, lead: DialerLead): Promise<DialerLead> {
   return { ...lead, recentMessages };
 }
 
+/* Leads Start Dialer would dial next: the selected list, this user's own leads
+   only, with a phone number, not already dialed/skipped this run, and not the
+   lead on the line right now. */
+function dialQueue(userId: string, session: Session): DialerLead[] {
+  const rows = dialerLists(userId)[session.dialList as keyof ReturnType<typeof dialerLists>] || [];
+  const currentId = session.running && session.current ? session.current.id : null;
+  return rows.filter(
+    (lead) =>
+      Boolean(lead.e164) &&
+      lead.listName !== "unclaimed" &&
+      !session.dialed.has(lead.id) &&
+      !session.skipped.has(lead.id) &&
+      lead.id !== currentId
+  );
+}
+
+/* Pick the next lead (the one the browser already opened, if it is still a valid
+   pick) and mark it as the lead to call. Returns false when the list is done. */
+async function advanceToNext(userId: string, session: Session, preferId?: string | null): Promise<boolean> {
+  const queue = dialQueue(userId, session);
+  const next = (preferId && queue.find((lead) => lead.id === preferId)) || queue[0] || null;
+  if (!next) {
+    session.current = null;
+    session.card = null;
+    session.selectedId = null;
+    session.phase = "idle";
+    session.awaitingStatus = false;
+    return false;
+  }
+  session.dialed.add(next.id);
+  session.current = next;
+  session.selectedId = next.id;
+  session.singleCall = false;
+  session.awaitingStatus = false;
+  session.phase = "awaiting_tap";
+  session.card = await cardFor(userId, next);
+  return true;
+}
+
 export async function webDialerSnapshot(userId: string) {
   const session = sessionFor(userId);
   const user = findUserById(userId);
@@ -154,6 +199,7 @@ export async function webDialerSnapshot(userId: string) {
   const counts = Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.length]));
   let current = session.current;
   if (current) current = findListed(userId, current.id) || current;
+  const queue = dialQueue(userId, session);
   const tel = current?.e164 ? `tel:${current.e164}` : null;
   if (session.phase === "ringing" && current?.e164 && user?.quo_phone_number_id) {
     const calls = await quoProxyList("calls", user.quo_phone_number_id, current.e164);
@@ -173,8 +219,8 @@ export async function webDialerSnapshot(userId: string) {
     dialUrlDesktop: tel,
     countdownLeft: null,
     manualHold: false,
-    queue: lists[session.dialList as keyof typeof lists] || [],
-    queueLength: (lists[session.dialList as keyof typeof lists] || []).length,
+    queue,
+    queueLength: queue.length,
     skippedCount: 0,
     skippedLeads: [],
     dialList: session.dialList,
@@ -237,7 +283,7 @@ export async function webDialerCall(userId: string, leadId: string) {
 
 export async function webDialerStatus(
   userId: string,
-  body: { action?: string; leadId?: string; note?: string; date?: string }
+  body: { action?: string; leadId?: string; note?: string; date?: string; inbound?: boolean; nextLeadId?: string }
 ) {
   const leadId = String(body.leadId || sessionFor(userId).selectedId || "");
   if (!leadId) return { error: "No lead to update", status: 400 as const };
@@ -252,10 +298,19 @@ export async function webDialerStatus(
   session.autoLost = result.autoLost
     ? { name: result.lead.customerName, attempts: result.attempts, leadId }
     : null;
-  session.awaitingStatus = false;
-  session.phase = "idle";
-  session.singleCall = false;
-  session.current = null;
+  /* A status on some other lead (inbound call, manual move) while the dialer is
+     running must not disturb the call in progress. */
+  const otherLead = session.running && session.current && session.current.id !== leadId;
+  if (!otherLead) {
+    session.awaitingStatus = false;
+    session.phase = "idle";
+    session.singleCall = false;
+    session.current = null;
+    session.card = null;
+    if (session.running && !body.inbound) {
+      await advanceToNext(userId, session, body.nextLeadId);
+    }
+  }
   const snap = await webDialerSnapshot(userId);
   return { ...snap, statusResult: result };
 }
@@ -271,13 +326,46 @@ export function webDialerSelect(userId: string, leadId: string, list?: string) {
   return webDialerSnapshot(userId);
 }
 
-export async function webDialerRunning(userId: string, running: boolean) {
+export async function webDialerRunning(userId: string, running: boolean, firstLeadId?: string | null) {
   const session = sessionFor(userId);
-  session.running = running;
   if (!running) {
+    session.running = false;
     session.phase = "idle";
     session.awaitingStatus = false;
     session.singleCall = false;
+    return webDialerSnapshot(userId);
+  }
+  if (!session.running) {
+    session.dialed = new Set();
+    session.skipped = new Set();
+    session.running = true;
+    session.current = null;
+    session.card = null;
+    session.singleCall = false;
+    session.awaitingStatus = false;
+    session.phase = "idle";
+    await advanceToNext(userId, session, firstLeadId);
+  }
+  return webDialerSnapshot(userId);
+}
+
+/* Skip the lead on the line (or up next) and move to the one after it. */
+export async function webDialerSkip(userId: string, nextLeadId?: string | null) {
+  const session = sessionFor(userId);
+  if (session.running) {
+    if (session.current) session.skipped.add(session.current.id);
+    await advanceToNext(userId, session, nextLeadId);
+  }
+  return webDialerSnapshot(userId);
+}
+
+/* The browser opened the tel: link for the awaiting_tap lead: the call is out. */
+export async function webDialerConfirmDial(userId: string) {
+  const session = sessionFor(userId);
+  if (session.phase === "awaiting_tap" && session.current && (session.running || session.singleCall)) {
+    session.phase = "ringing";
+    session.awaitingStatus = true;
+    session.todayLog.unshift({ name: session.current.name, outcome: "dialed", ts: new Date().toISOString(), direction: "outgoing" });
   }
   return webDialerSnapshot(userId);
 }

@@ -197,15 +197,23 @@
         dialGen += 1;
         openedDialFor = null;
         askNotifications();
+        /* Open the first call synchronously, inside this click: Chrome only
+           allows a tel: launch during a user gesture. */
+        const first = launchFirstCallFromGesture();
         state = await api("/api/start", {
           method: "POST",
-          body: JSON.stringify({ deviceId, role: isMobile() ? "phone" : "pc" }),
+          body: JSON.stringify({ deviceId, role: isMobile() ? "phone" : "pc", leadId: first ? first.id : undefined }),
         });
+        if (dialAllowed && first && state && state.running && state.phase === "awaiting_tap" && state.current) {
+          openedDialFor = state.current.id;
+          try { state = await post("/api/confirm-dial", { deviceId }); } catch (_) {}
+        }
         render();
-        // If this device is the caller and a countdown is already short, be ready.
       }
     } catch (err) {
+      if (state && state.running && state.phase !== "awaiting_tap" && state.phase !== "ringing") state = Object.assign({}, state, { running: false });
       if (!err.auth) toast(err.message);
+      try { render(); } catch (_) {}
     }
   });
 
@@ -416,7 +424,7 @@
     statusBusy = true;
     const launched = launchNextCallFromGesture();
     try {
-      state = await api("/api/skip-status", { method: "POST", body: "{}" });
+      state = await api("/api/skip-status", { method: "POST", body: JSON.stringify(launched ? { leadId: launched.id } : {}) });
       if (dialAllowed && state && state.running && state.phase === "awaiting_tap") {
         try { await post("/api/confirm-dial", { deviceId }); } catch (_) {}
         if (state && state.current) openedDialFor = state.current.id;
@@ -468,6 +476,15 @@
       if (!n) return null;
     }
     return "tel:" + n;
+  }
+  function launchFirstCallFromGesture() {
+    /* Start Dialer click: the server hasn't picked a lead yet, so use the first
+       dialable lead of the list on screen (queue[0]); the server uses the same one. */
+    if (!state || state.running) return null;
+    const first = (state.queue || [])[0];
+    if (!first) return null;
+    state = Object.assign({}, state, { running: true });
+    return launchNextCallFromGesture();
   }
   function launchNextCallFromGesture() {
     /* Must run inside the click handler BEFORE any await — Chrome blocks
@@ -530,6 +547,7 @@
         leadId,
         inbound: !!isInbound,
         manual: !!isManual,
+        nextLeadId: launched ? launched.id : undefined,
         ...(extra || {}),
       };
       delete body.manual; // will set explicitly below so extra.manual cannot drop it

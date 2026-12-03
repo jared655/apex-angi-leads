@@ -42,6 +42,8 @@ import { getSetting } from "./db.ts";
 import {
   dialerLists,
   webDialerCall,
+  webDialerConfirmDial,
+  webDialerSkip,
   webDialerClaim,
   webDialerLead,
   webDialerRunning,
@@ -459,13 +461,14 @@ export function registerRevamp(app: Hono): void {
   app.post("/web-dialer/confirm-dial", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(await webDialerSnapshot(user.id));
+    return c.json(await webDialerConfirmDial(user.id));
   });
 
   app.post("/web-dialer/start", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(await webDialerRunning(user.id, true));
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await webDialerRunning(user.id, true, body.leadId ? String(body.leadId) : null));
   });
 
   app.post("/web-dialer/stop", async (c) => {
@@ -477,13 +480,15 @@ export function registerRevamp(app: Hono): void {
   app.post("/web-dialer/skip", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(await webDialerSnapshot(user.id));
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await webDialerSkip(user.id, body.leadId ? String(body.leadId) : null));
   });
 
   app.post("/web-dialer/skip-status", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(await webDialerSnapshot(user.id));
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await webDialerSkip(user.id, body.leadId ? String(body.leadId) : null));
   });
 
   app.post("/web-dialer/cancel-countdown", async (c) => {

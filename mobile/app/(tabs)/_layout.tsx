@@ -18,7 +18,7 @@ function Mark({ active }: { active: boolean }) {
 }
 
 export default function TabLayout() {
-  const { unclaimed } = useLeads();
+  const { unclaimed, uploaded } = useLeads();
 
   return (
     <Tabs
@@ -36,7 +36,7 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "Desk",
-          tabBarBadge: unclaimed.length || undefined,
+          tabBarBadge: unclaimed.length + uploaded.length || undefined,
           tabBarIcon: ({ focused }) => <Mark active={focused} />,
         }}
       />

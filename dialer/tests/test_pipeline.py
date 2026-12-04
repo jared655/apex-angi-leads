@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import config
-from app.leads import claim_lead, set_lead_status, manual_call_blocked, public_lead
+from app.leads import claim_lead, claim_uploaded_leads, set_lead_status, manual_call_blocked, public_lead
 from app.state import Dialer
 
 
@@ -82,6 +82,7 @@ def _wire(monkeypatch, pipe=None, pipe_fn=None):
     fn = pipe_fn or (lambda: pipe if pipe is not None else _pipe())
     monkeypatch.setattr("app.leads.fetch_pipeline", fn)
     monkeypatch.setattr("app.leads.fetch_unclaimed", lambda: (fn().get("unclaimed") or []))
+    monkeypatch.setattr("app.leads.fetch_uploaded", lambda: (fn().get("uploaded") or []))
     monkeypatch.setattr("app.leads.fetch_notion_by_phones", lambda *a, **k: {})
     monkeypatch.setattr("app.leads.fetch_lead_detail", lambda *a, **k: None)
     monkeypatch.setattr("app.quo.list_messages", lambda *a, **k: [])
@@ -588,6 +589,108 @@ def test_unclaimed_payload_is_name_and_state_only(tmp_path, monkeypatch):
         assert k not in u, k
     assert set(u.keys()) <= {"id", "name", "state", "listName", "stage"}
     d.shutdown()
+
+
+def test_uploaded_bucket_is_separate_and_redacted(tmp_path, monkeypatch):
+    angi = dict(UNCLAIMED, id="A1", customerName="Angi Ann", source="angi-poll", phone="8015551111", email="a@example.com", state="CO")
+    uploaded = dict(
+        UNCLAIMED,
+        id="C1",
+        customerName="Csv Cam",
+        source="csv",
+        externalId="csv-8015552222",
+        phone="8015552222",
+        email="c@example.com",
+        service="Deck",
+        state="UT",
+        fullAddress="9 Oak",
+    )
+    _wire(monkeypatch, pipe=_pipe(unclaimed=[angi, uploaded]))
+    d = Dialer(db_path=tmp_path / "upload.sqlite")
+    d.refresh_lists()
+    snap = d.snapshot()
+    assert [row["id"] for row in snap["lists"]["unclaimed"]] == ["A1"]
+    assert [row["id"] for row in snap["lists"]["uploaded"]] == ["C1"]
+    row = snap["lists"]["uploaded"][0]
+    assert row["listName"] == "uploaded" and row["name"] == "Csv Cam" and row["state"] == "UT"
+    for key in ("phone", "e164", "email", "address", "scope", "description"):
+        assert key not in row, key
+    view = d.lead_view("C1")
+    assert view["limited"] is True and view["bucket"] == "uploaded"
+    assert view["bucketLabel"] == "Uploaded Leads"
+    assert view["card"] is None
+    d.shutdown()
+
+
+def test_take_20_opens_active_when_idle(tmp_path, monkeypatch):
+    _wire(monkeypatch)
+    d = Dialer(db_path=tmp_path / "take20.sqlite")
+    d.refresh_lists()
+    monkeypatch.setattr(
+        "app.leads.claim_uploaded_leads",
+        lambda count=20, dry_run=False, client=None: {"ok": True, "claimed": 3, "leads": []},
+    )
+    snap = d.claim_uploaded_leads(20)
+    assert snap["claimResult"]["claimed"] == 3
+    assert snap["dialList"] == "active"
+    d.shutdown()
+
+
+def test_take_20_falls_back_to_single_claims_on_old_api(monkeypatch):
+    class Resp:
+        def __init__(self, status, payload):
+            self.status_code = status
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise AssertionError(self.status_code)
+
+    class Client:
+        def __init__(self):
+            self.claimed = []
+
+        def post(self, url, headers=None, json=None, timeout=None):
+            if url.endswith("/leads/uploaded/claim"):
+                return Resp(404, {"error": "Lead not found"})
+            self.claimed.append(url.rstrip("/").split("/")[-2])
+            return Resp(200, {"lead": {"id": self.claimed[-1], "stage": "claimed"}})
+
+        def get(self, url, headers=None, timeout=None):
+            return Resp(200, {"leads": [
+                {"id": "csv-1", "stage": "unclaimed", "source": "csv", "customerName": "Uploaded"},
+                {"id": "angi-1", "stage": "unclaimed", "source": "angi-poll", "customerName": "Angi"},
+            ]})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("app.leads._apex_auth", lambda client, jared_only=True: ("tok", {"id": "user_jared"}))
+    client = Client()
+    result = claim_uploaded_leads(20, client=client)
+    assert result["ok"] and result["via"] == "single-claim"
+    assert result["claimed"] == 1
+    assert client.claimed == ["csv-1"]
+
+
+def test_claim_uploaded_dry_run_does_not_call_the_network():
+    class Boom:
+        def post(self, *a, **k):
+            raise AssertionError("network POST was attempted")
+
+        def get(self, *a, **k):
+            raise AssertionError("network GET was attempted")
+
+        def close(self):
+            pass
+
+    result = claim_uploaded_leads(20, dry_run=True, client=Boom())
+    assert result["ok"] and result["dryRun"]
+    assert result["path"] == "/leads/uploaded/claim"
+    assert result["count"] == 20
 
 
 def test_follow_up_dry_run_sends_date_like_the_phone_app(tmp_path, monkeypatch):

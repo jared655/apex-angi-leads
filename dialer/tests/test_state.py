@@ -44,6 +44,7 @@ def test_start_stop_and_answered_popup(tmp_path, monkeypatch):
         return {"no_answer": leads, "follow_ups": [], "active": [], "unclaimed": [], "loginUser": {"id": "user_jared"}}
     monkeypatch.setattr("app.leads.fetch_pipeline", _pipe)
     monkeypatch.setattr("app.leads.fetch_unclaimed", lambda: [])
+    monkeypatch.setattr("app.leads.fetch_uploaded", lambda: [])
     monkeypatch.setattr("app.leads.fetch_notion_by_phones", lambda phones, client=None: {})
     monkeypatch.setattr("app.leads.fetch_lead_detail", lambda lead_id, client=None: None)
     monkeypatch.setattr("app.quo.list_messages", lambda *a, **k: [])
@@ -149,6 +150,7 @@ def test_skip_and_manual_hold(tmp_path, monkeypatch):
         return {"no_answer": leads, "follow_ups": [], "active": [], "unclaimed": [], "loginUser": {"id": "user_jared"}}
     monkeypatch.setattr("app.leads.fetch_pipeline", _pipe2)
     monkeypatch.setattr("app.leads.fetch_unclaimed", lambda: [])
+    monkeypatch.setattr("app.leads.fetch_uploaded", lambda: [])
     monkeypatch.setattr("app.leads.fetch_notion_by_phones", lambda *a, **k: {})
     monkeypatch.setattr("app.quo.list_messages", lambda *a, **k: [])
     monkeypatch.setattr("app.quo.list_calls", lambda *a, **k: [])

@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=25" />
+  <link rel="stylesheet" href="/static/styles.css?v=26" />
 </head>
 <body>
   <div class="toast" id="toast"></div>
@@ -142,11 +142,20 @@
 
       <div class="panel new-leads" id="new-leads-panel">
         <div class="panel-head">
-          <h3>New Leads <span id="new-leads-count"></span></h3>
-          <span class="quiet">Unclaimed inbox — refreshes automatically</span>
+          <h3>New Leads by Angi <span id="new-leads-count"></span></h3>
+          <span class="quiet">Incoming Angi leads — name and state until claimed</span>
         </div>
-        <div class="new-leads-banner hidden" id="new-leads-banner">A new lead just arrived.</div>
-        <div class="list" id="new-leads-list"><div class="empty">No unclaimed leads right now.</div></div>
+        <div class="new-leads-banner hidden" id="new-leads-banner">A new Angi lead just arrived.</div>
+        <div class="list" id="new-leads-list"><div class="empty">No Angi leads right now.</div></div>
+      </div>
+
+      <div class="panel new-leads uploaded-leads" id="uploaded-leads-panel">
+        <div class="panel-head">
+          <h3>Uploaded Leads <span id="uploaded-leads-count"></span></h3>
+          <button class="btn btn-gold" type="button" id="take-uploaded">Take 20</button>
+        </div>
+        <p class="quiet uploaded-hint">Leads uploaded on the admin site. Name and state until claimed. Take 20 claims the 20 newest for you and moves them to Active.</p>
+        <div class="list" id="uploaded-leads-list"><div class="empty">No uploaded leads right now.</div></div>
       </div>
 
       <div class="list-tabs" id="list-tabs" role="tablist">
@@ -276,7 +285,7 @@
     </div>
   </div>
 
-  <script src="/static/dial_helpers.js?v=25"></script>
-  <script src="/static/app.js?v=27"></script>
+  <script src="/static/dial_helpers.js?v=26"></script>
+  <script src="/static/app.js?v=28"></script>
 </body>
 </html>

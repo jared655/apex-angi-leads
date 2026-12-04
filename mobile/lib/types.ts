@@ -27,6 +27,7 @@ export type Lead = {
   description: string | null;
   interview: InterviewItem[] | null;
   source: string;
+  inbox?: "angi" | "upload";
   stage: LeadStage;
   claimedBy: string | null;
   claimedByName: string | null;

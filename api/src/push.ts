@@ -21,7 +21,7 @@ export async function notifyNewLead(lead: LeadPublic): Promise<void> {
     messages.push({
       to: token,
       sound: "default",
-      title: "New Angi lead",
+      title: lead.inbox === "upload" ? "New uploaded lead" : "New Angi lead",
       body: `${lead.customerName}${lead.service ? ` · ${lead.service}` : ""}`,
       data: { leadId: lead.id, type: "lead.created" },
       channelId: "leads",
@@ -33,6 +33,32 @@ export async function notifyNewLead(lead: LeadPublic): Promise<void> {
     try {
       const tickets = await expo.sendPushNotificationsAsync(chunk);
       console.log("Expo push tickets", tickets);
+    } catch (err) {
+      console.error("Expo push failed", err);
+    }
+  }
+}
+
+export async function notifyUploadedClaim(count: number, winnerName: string, winnerId?: string): Promise<void> {
+  if (count < 1) return;
+  const users = listUsers().filter((user) => user.expo_push_token && user.id !== winnerId);
+  const messages: ExpoPushMessage[] = [];
+  for (const user of users) {
+    const token = user.expo_push_token!;
+    if (!Expo.isExpoPushToken(token)) continue;
+    messages.push({
+      to: token,
+      sound: "default",
+      title: "Uploaded leads claimed",
+      body: `${winnerName} took ${count} uploaded lead${count === 1 ? "" : "s"}`,
+      data: { type: "lead.claimed", count },
+      channelId: "leads",
+    });
+  }
+  const chunks = expo.chunkPushNotifications(messages);
+  for (const chunk of chunks) {
+    try {
+      await expo.sendPushNotificationsAsync(chunk);
     } catch (err) {
       console.error("Expo push failed", err);
     }

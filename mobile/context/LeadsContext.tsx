@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
-import { api, getApiBase } from "@/lib/api";
+import { ApiError, api, getApiBase } from "@/lib/api";
 import { getToken } from "@/lib/storage";
 import type { Lead } from "@/lib/types";
 import { useAuth } from "./AuthContext";
 
 type LeadsState = {
   unclaimed: Lead[];
+  uploaded: Lead[];
   mine: Lead[];
   noAnswer: Lead[];
   archive: Lead[];
@@ -19,6 +20,7 @@ type LeadsState = {
   clearBanner: () => void;
   refresh: () => Promise<void>;
   claim: (id: string) => Promise<Lead>;
+  claimUploaded: () => Promise<{ claimed: number; leads: Lead[] }>;
   followUp: (id: string, note?: string) => Promise<Lead>;
   callOutcome: (id: string, body: { action: string; note?: string; date?: string }) => Promise<{ lead: Lead; sms?: { status: string; detail: string }; action: string; autoLost?: boolean; followUpDate?: string | null; followUpNoAnswerCount?: number }>;
   sold: (id: string, note?: string) => Promise<Lead>;
@@ -33,6 +35,7 @@ const LeadsContext = createContext<LeadsState | null>(null);
 export function LeadsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [unclaimed, setUnclaimed] = useState<Lead[]>([]);
+  const [uploaded, setUploaded] = useState<Lead[]>([]);
   const [mine, setMine] = useState<Lead[]>([]);
   const [noAnswer, setNoAnswer] = useState<Lead[]>([]);
   const [archive, setArchive] = useState<Lead[]>([]);
@@ -44,6 +47,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   const [banner, setBanner] = useState<string | null>(null);
   const revision = useRef(-1);
   const inboxCount = useRef(0);
+  const uploadedCount = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -57,7 +61,15 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
         api<{ callsToday?: { members?: Record<string, { leadId: string }> }; followupNoAnswers?: Record<string, { count: number }> }>("/dialer/state"),
         api<{ revision: number }>("/leads/sync-state"),
       ]);
-      setUnclaimed(inbox.leads);
+      let uploadedLeads: Lead[] = [];
+      try {
+        uploadedLeads = (await api<{ leads: Lead[] }>("/leads/uploaded")).leads;
+      } catch {
+        uploadedLeads = inbox.leads.filter((lead) => isUploadedLead(lead));
+      }
+      const angiLeads = inbox.leads.filter((lead) => !isUploadedLead(lead));
+      setUnclaimed(angiLeads);
+      setUploaded(uploadedLeads);
       setMine(pipeline.leads);
       setNoAnswer(missed.leads);
       setArchive(done.leads);
@@ -66,7 +78,8 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       for (const [id, row] of Object.entries(dialer.followupNoAnswers || {})) counts[id] = row.count;
       setFollowUpNoAnswers(counts);
       revision.current = state.revision;
-      inboxCount.current = inbox.leads.length;
+      inboxCount.current = angiLeads.length;
+      uploadedCount.current = uploadedLeads.length;
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load leads");
@@ -79,6 +92,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       setUnclaimed([]);
+      setUploaded([]);
       setMine([]);
       setNoAnswer([]);
       setArchive([]);
@@ -96,13 +110,16 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
 
     const poll = async () => {
       try {
-        const state = await api<{ revision: number; unclaimed: number }>("/leads/sync-state");
+        const state = await api<{ revision: number; unclaimed: number; unclaimedUploaded?: number }>("/leads/sync-state");
         if (cancelled) return;
         if (state.revision !== revision.current) {
           const previousInbox = inboxCount.current;
+          const previousUploaded = uploadedCount.current;
           await refresh();
           if (state.unclaimed > previousInbox) {
-            setBanner("New Angi lead in the unclaimed inbox");
+            setBanner("New Angi lead in New Leads by Angi.");
+          } else if ((state.unclaimedUploaded || 0) > previousUploaded) {
+            setBanner("New leads in Uploaded Leads.");
           }
         }
       } catch {
@@ -123,8 +140,10 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
         source = new EventSource(`${getApiBase()}/api/events?token=${encodeURIComponent(token)}`);
         source.onmessage = (event) => {
           try {
-            const payload = JSON.parse(event.data) as { type?: string; revision?: number };
-            if (payload.type === "lead.created") setBanner("New Angi lead in the unclaimed inbox");
+            const payload = JSON.parse(event.data) as { type?: string; revision?: number; inbox?: string };
+            if (payload.type === "lead.created") {
+              setBanner(payload.inbox === "upload" ? "New leads in Uploaded Leads." : "New Angi lead in New Leads by Angi.");
+            }
             if (typeof payload.revision === "number" && payload.revision !== revision.current) {
               void refresh();
             }
@@ -147,7 +166,8 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     const swap = (list: Lead[]) => list.map((item) => (item.id === lead.id ? lead : item)).filter((item) => {
       return true;
     });
-    setUnclaimed((list) => (lead.stage === "unclaimed" ? upsert(swap(list), lead) : list.filter((item) => item.id !== lead.id)));
+    setUnclaimed((list) => (lead.stage === "unclaimed" && !isUploadedLead(lead) ? upsert(swap(list), lead) : list.filter((item) => item.id !== lead.id)));
+    setUploaded((list) => (lead.stage === "unclaimed" && isUploadedLead(lead) ? upsert(swap(list), lead) : list.filter((item) => item.id !== lead.id)));
     setMine((list) => (lead.stage === "claimed" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
     setNoAnswer((list) => (lead.stage === "no_answer" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
     setArchive((list) =>
@@ -162,6 +182,34 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     replaceLead(data.lead);
     return data.lead;
   }, [replaceLead]);
+
+  const claimUploaded = useCallback(async () => {
+    try {
+      const data = await api<{ claimed: number; leads: Lead[] }>("/leads/uploaded/claim", {
+        method: "POST",
+        body: JSON.stringify({ count: 20 }),
+      });
+      await refresh();
+      return data;
+    } catch (err) {
+      // The live API treats this path as "claim lead id uploaded" until the new route is deployed.
+      if (!(err instanceof ApiError) || err.status !== 404) throw err;
+    }
+    const targets = uploaded.filter((lead) => isUploadedLead(lead)).slice(0, 20);
+    const leads: Lead[] = [];
+    for (const lead of targets) {
+      try {
+        const data = await api<{ lead: Lead }>(`/leads/${lead.id}/claim`, { method: "POST" });
+        leads.push(data.lead);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) continue;
+        await refresh();
+        throw err;
+      }
+    }
+    await refresh();
+    return { claimed: leads.length, leads };
+  }, [refresh, uploaded]);
 
   const followUp = useCallback(async (id: string, note?: string) => {
     const data = await api<{ lead: Lead }>(`/leads/${id}/follow-up`, {
@@ -210,8 +258,8 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   }, [replaceLead]);
 
   const getLead = useCallback(
-    (id: string) => [...unclaimed, ...mine, ...noAnswer, ...archive].find((lead) => lead.id === id),
-    [unclaimed, mine, noAnswer, archive]
+    (id: string) => [...unclaimed, ...uploaded, ...mine, ...noAnswer, ...archive].find((lead) => lead.id === id),
+    [unclaimed, uploaded, mine, noAnswer, archive]
   );
 
   const loadLead = useCallback(async (id: string) => {
@@ -223,6 +271,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       unclaimed,
+      uploaded,
       mine,
       noAnswer,
       archive,
@@ -235,6 +284,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       clearBanner: () => setBanner(null),
       refresh,
       claim,
+      claimUploaded,
       followUp,
       callOutcome,
       sold,
@@ -243,10 +293,18 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       getLead,
       loadLead,
     }),
-    [unclaimed, mine, noAnswer, archive, callsTodayIds, followUpNoAnswers, loading, refreshing, error, banner, refresh, claim, followUp, callOutcome, sold, lost, addNote, getLead, loadLead]
+    [unclaimed, uploaded, mine, noAnswer, archive, callsTodayIds, followUpNoAnswers, loading, refreshing, error, banner, refresh, claim, claimUploaded, followUp, callOutcome, sold, lost, addNote, getLead, loadLead]
   );
 
   return <LeadsContext.Provider value={value}>{children}</LeadsContext.Provider>;
+}
+
+function isUploadedLead(lead: { inbox?: string; source?: string; externalId?: string }): boolean {
+  if (lead.inbox === "upload") return true;
+  if (lead.inbox === "angi") return false;
+  const source = (lead.source || "").trim().toLowerCase();
+  const external = (lead.externalId || "").trim().toLowerCase();
+  return source === "csv" || external.startsWith("csv-");
 }
 
 function upsert(list: Lead[], lead: Lead): Lead[] {

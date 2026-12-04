@@ -35,16 +35,19 @@ import { subscribe } from "./bus.ts";
 import {
   addNote,
   claimLead,
+  claimUploadedLeads,
   followUpLead,
   markActive,
   readFollowUpDate,
   getLead,
   inboxCount,
+  inboxCounts,
   insertNormalizedLead,
   listArchive,
   listMine,
   listNoAnswer,
   listUnclaimed,
+  listUploaded,
   markLost,
   markNoAnswer,
   addLeadEvent,
@@ -69,7 +72,7 @@ import {
 } from "./dialerState.ts";
 import { sendIntakeEmail } from "./gmail.ts";
 import { isIntakeTemplateId, type IntakeTemplateId } from "./intakeTemplates.ts";
-import { notifyClaimed } from "./push.ts";
+import { notifyClaimed, notifyUploadedClaim } from "./push.ts";
 import { angiStatus, buildDemoLead, ingestLeads, restartAngiPoller, startAngiPoller, syncFromAngi } from "./sync/angi.ts";
 import { clearAngiSettings, getAngiConfig, saveAngiSettings } from "./sync/credentials.ts";
 import { normalizeMany, rowsFromCsv } from "./sync/normalize.ts";
@@ -160,6 +163,8 @@ app.get("/health", (c) =>
     service: "apex-drafting-api",
     revision: getSyncRevision(),
     unclaimed: inboxCount(),
+    unclaimedAngi: inboxCounts().angi,
+    unclaimedUploaded: inboxCounts().uploaded,
     angi: angiStatus(),
     dialerState: true,
     flags: flagSnapshot(),
@@ -225,13 +230,34 @@ app.post("/auth/push-token", async (c) => {
 
 app.get("/leads/sync-state", (c) => {
   if (!currentUser(c)) return c.json({ error: "Unauthorized" }, 401);
-  return c.json({ revision: getSyncRevision(), unclaimed: inboxCount() });
+  const counts = inboxCounts();
+  return c.json({
+    revision: getSyncRevision(),
+    unclaimed: counts.angi,
+    unclaimedUploaded: counts.uploaded,
+  });
 });
 
 app.get("/leads/unclaimed", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   return c.json({ leads: listUnclaimed(user.id) });
+});
+
+app.get("/leads/uploaded", (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  return c.json({ leads: listUploaded(user.id) });
+});
+
+app.post("/leads/uploaded/claim", async (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const count = body.count === undefined ? undefined : Number(body.count);
+  const result = claimUploadedLeads(user.id, count);
+  if (result.claimed > 0) void notifyUploadedClaim(result.claimed, user.displayName, user.id);
+  return c.json(result);
 });
 
 app.get("/leads/mine", (c) => {

@@ -1,7 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { bumpSyncRevision, db, getSetting, nowIso, setSetting } from "./db.ts";
 import { emit } from "./bus.ts";
-import type { EventRow, LeadPublic, LeadRow, NormalizedLead } from "./types.ts";
+import type { EventRow, LeadInbox, LeadPublic, LeadRow, NormalizedLead } from "./types.ts";
+
+/** Admin lead-list CSV rows. Angi exports use source `angi-csv` and stay in the Angi inbox. */
+export function isUploadedLead(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): boolean {
+  const source = (row.source || "").trim().toLowerCase();
+  const external = (row.external_id || row.externalId || "").trim().toLowerCase();
+  return source === "csv" || external.startsWith("csv-");
+}
+
+export function leadInbox(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): LeadInbox {
+  return isUploadedLead(row) ? "upload" : "angi";
+}
+
+/** How many uploaded leads one Take 20 action claims. */
+export const UPLOADED_CLAIM_BATCH = 20;
+
+const UPLOADED_WHERE = `(lower(COALESCE(source, '')) = 'csv' OR lower(COALESCE(external_id, '')) LIKE 'csv-%')`;
 import { findUserById } from "./auth.ts";
 import { redactUnclaimedForReps } from "./flags.ts";
 import { trySendNoAnswerSms, type SmsResult } from "./quo.ts";
@@ -128,6 +144,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
       angiNotice: null,
       interview: null,
       source: row.source,
+      inbox: leadInbox(row),
       callId: null,
       stage: row.stage,
       claimedBy: null,
@@ -167,6 +184,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
     angiNotice: owned ? row.angi_notice : null,
     interview: owned ? interview : null,
     source: row.source,
+    inbox: leadInbox(row),
     callId: owned ? extractCallId(row.raw_json) : null,
     stage: row.stage,
     claimedBy: row.claimed_by,
@@ -195,7 +213,19 @@ export function getLeadByExternalId(externalId: string): LeadRow | undefined {
 
 export function listUnclaimed(viewerId?: string): LeadPublic[] {
   const rows = db
-    .prepare("SELECT * FROM leads WHERE stage = 'unclaimed' ORDER BY created_at DESC")
+    .prepare(
+      `SELECT * FROM leads WHERE stage = 'unclaimed' AND NOT ${UPLOADED_WHERE} ORDER BY created_at DESC, id DESC`
+    )
+    .all() as LeadRow[];
+  return rows.map((row) => toPublicLead(row, viewerId));
+}
+
+/** Unclaimed leads from the admin site's lead-list CSV upload. */
+export function listUploaded(viewerId?: string): LeadPublic[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM leads WHERE stage = 'unclaimed' AND ${UPLOADED_WHERE} ORDER BY created_at DESC, id DESC`
+    )
     .all() as LeadRow[];
   return rows.map((row) => toPublicLead(row, viewerId));
 }
@@ -295,7 +325,7 @@ export function insertNormalizedLead(input: NormalizedLead): { lead: LeadPublic;
   addEvent(id, "imported", null, `Synced from ${input.source || "angi"}`);
   bumpSyncRevision();
   const lead = toPublicLead(getLead(id)!);
-  emit({ type: "lead.created", leadId: id });
+  emit({ type: "lead.created", leadId: id, inbox: lead.inbox });
   return { lead, created: true, emailFilled: Boolean(input.email) };
 }
 
@@ -475,6 +505,64 @@ export function claimLead(leadId: string, userId: string): { ok: true; lead: Lea
   emit({ type: "lead.claimed", leadId, userId });
   emit({ type: "lead.updated", leadId });
   return { ok: true, lead };
+}
+
+/**
+ * Claim the next uploaded leads for this user, up to 20, in one transaction.
+ * Same result as claiming each one: stage claimed, needs_follow_up 0 (Active), claimed_by this user.
+ * Newest first, matching the Uploaded Leads list. A second caller cannot take the same rows.
+ */
+export function claimUploadedLeads(
+  userId: string,
+  count = UPLOADED_CLAIM_BATCH
+): { leads: LeadPublic[]; claimed: number } {
+  const requested = Number.isFinite(count) ? Math.floor(count) : UPLOADED_CLAIM_BATCH;
+  const n = Math.min(UPLOADED_CLAIM_BATCH, Math.max(0, requested));
+  if (n === 0) return { leads: [], claimed: 0 };
+
+  const ts = nowIso();
+  const claimedIds: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id FROM leads
+         WHERE stage = 'unclaimed' AND claimed_by IS NULL AND ${UPLOADED_WHERE}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .all(n) as { id: string }[];
+    const update = db.prepare(
+      `UPDATE leads
+       SET stage = 'claimed', claimed_by = ?, claimed_at = ?, updated_at = ?, needs_follow_up = 0
+       WHERE id = ? AND stage = 'unclaimed' AND claimed_by IS NULL AND ${UPLOADED_WHERE}`
+    );
+    for (const row of rows) {
+      const result = update.run(userId, ts, ts, row.id);
+      if (result.changes === 1) {
+        addEvent(row.id, "claimed", userId, "Claimed from Uploaded Leads");
+        claimedIds.push(row.id);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  if (!claimedIds.length) return { leads: [], claimed: 0 };
+  bumpSyncRevision();
+  for (const id of claimedIds) {
+    queueSalesRepSync(id, userId, ts);
+    emit({ type: "lead.claimed", leadId: id, userId });
+    emit({ type: "lead.updated", leadId: id });
+  }
+  const leads = claimedIds.map((id) => toPublicLead(getLead(id)!, userId));
+  return { leads, claimed: leads.length };
 }
 
 const REBUCKET_STAGES = new Set(["claimed", "no_answer", "sold", "lost"]);
@@ -713,7 +801,14 @@ export function addNote(leadId: string, userId: string, note: string): LeadPubli
   return toPublicLead(getLead(leadId)!, userId);
 }
 
+export function inboxCounts(): { angi: number; uploaded: number; total: number } {
+  const uploaded = db
+    .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${UPLOADED_WHERE}`)
+    .get() as { n: number };
+  const total = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
+  return { uploaded: uploaded.n, total: total.n, angi: total.n - uploaded.n };
+}
+
 export function inboxCount(): number {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
-  return row.n;
+  return inboxCounts().total;
 }

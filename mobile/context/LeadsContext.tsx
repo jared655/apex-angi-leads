@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
-import { api, getApiBase } from "@/lib/api";
+import { ApiError, api, getApiBase } from "@/lib/api";
 import { getToken } from "@/lib/storage";
 import type { Lead } from "@/lib/types";
 import { useAuth } from "./AuthContext";
@@ -184,13 +184,32 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   }, [replaceLead]);
 
   const claimUploaded = useCallback(async () => {
-    const data = await api<{ claimed: number; leads: Lead[] }>("/leads/uploaded/claim", {
-      method: "POST",
-      body: JSON.stringify({ count: 20 }),
-    });
+    try {
+      const data = await api<{ claimed: number; leads: Lead[] }>("/leads/uploaded/claim", {
+        method: "POST",
+        body: JSON.stringify({ count: 20 }),
+      });
+      await refresh();
+      return data;
+    } catch (err) {
+      // The live API treats this path as "claim lead id uploaded" until the new route is deployed.
+      if (!(err instanceof ApiError) || err.status !== 404) throw err;
+    }
+    const targets = uploaded.filter((lead) => isUploadedLead(lead)).slice(0, 20);
+    const leads: Lead[] = [];
+    for (const lead of targets) {
+      try {
+        const data = await api<{ lead: Lead }>(`/leads/${lead.id}/claim`, { method: "POST" });
+        leads.push(data.lead);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) continue;
+        await refresh();
+        throw err;
+      }
+    }
     await refresh();
-    return data;
-  }, [refresh]);
+    return { claimed: leads.length, leads };
+  }, [refresh, uploaded]);
 
   const followUp = useCallback(async (id: string, note?: string) => {
     const data = await api<{ lead: Lead }>(`/leads/${id}/follow-up`, {

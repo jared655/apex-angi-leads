@@ -1012,6 +1012,10 @@ class Dialer:
             log.exception("refresh after uploaded claim")
         with self.lock:
             self.last_error = None
+            busy = self.awaiting_status or self.running or self.phase != "idle"
+            if not busy and int(result.get("claimed") or 0) > 0:
+                self.dial_list = "active"
+                self._rebuild_auto_queue_locked()
         snap = self.snapshot()
         snap["claimResult"] = result
         self._emit("claimed", snap)

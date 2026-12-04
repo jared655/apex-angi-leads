@@ -1526,12 +1526,53 @@ def claim_uploaded_leads(count: int = UPLOAD_CLAIM_BATCH, *, dry_run: bool = Fal
             body = r.json()
         except Exception:
             body = {}
+        if r.status_code == 404:
+            # Older API has no batch route; POST /leads/uploaded/claim is read as a claim of lead id "uploaded".
+            return _claim_uploaded_one_by_one(client, token, n, preview)
         if r.status_code >= 400:
             return {"ok": False, "error": body.get("error") or f"Claim failed (HTTP {r.status_code})", **preview}
         return {"ok": True, "dryRun": False, "claimed": int(body.get("claimed") or 0), "leads": body.get("leads") or [], **preview}
     finally:
         if own:
             client.close()
+
+
+def _claim_uploaded_one_by_one(client: httpx.Client, token: str, count: int, preview: dict) -> dict:
+    """Claim the newest uploaded leads with the existing single-claim route."""
+    headers = {"Authorization": f"Bearer {token}"}
+    listed = client.get(f"{config.APEX_API_BASE}/leads/unclaimed", headers=headers, timeout=30)
+    listed.raise_for_status()
+    rows = [
+        lead
+        for lead in _rows(listed.json())
+        if is_uploaded_lead(lead) and (lead.get("stage") or "unclaimed") == "unclaimed"
+    ]
+    claimed: list[dict] = []
+    for lead in rows:
+        if len(claimed) >= count:
+            break
+        lead_id = lead.get("id")
+        if not lead_id:
+            continue
+        one = client.post(
+            f"{config.APEX_API_BASE}/leads/{lead_id}/claim",
+            headers={**headers, "Content-Type": "application/json"},
+            json={},
+            timeout=30,
+        )
+        if one.status_code == 409:
+            continue
+        payload = {}
+        try:
+            payload = one.json()
+        except Exception:
+            payload = {}
+        if one.status_code >= 400:
+            if claimed:
+                break
+            return {"ok": False, "error": payload.get("error") or f"Claim failed (HTTP {one.status_code})", "claimed": 0, **preview}
+        claimed.append(payload.get("lead") or payload)
+    return {"ok": True, "dryRun": False, "claimed": len(claimed), "leads": claimed, "via": "single-claim", **preview}
 
 
 

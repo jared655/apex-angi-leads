@@ -622,6 +622,60 @@ def test_uploaded_bucket_is_separate_and_redacted(tmp_path, monkeypatch):
     d.shutdown()
 
 
+def test_take_20_opens_active_when_idle(tmp_path, monkeypatch):
+    _wire(monkeypatch)
+    d = Dialer(db_path=tmp_path / "take20.sqlite")
+    d.refresh_lists()
+    monkeypatch.setattr(
+        "app.leads.claim_uploaded_leads",
+        lambda count=20, dry_run=False, client=None: {"ok": True, "claimed": 3, "leads": []},
+    )
+    snap = d.claim_uploaded_leads(20)
+    assert snap["claimResult"]["claimed"] == 3
+    assert snap["dialList"] == "active"
+    d.shutdown()
+
+
+def test_take_20_falls_back_to_single_claims_on_old_api(monkeypatch):
+    class Resp:
+        def __init__(self, status, payload):
+            self.status_code = status
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise AssertionError(self.status_code)
+
+    class Client:
+        def __init__(self):
+            self.claimed = []
+
+        def post(self, url, headers=None, json=None, timeout=None):
+            if url.endswith("/leads/uploaded/claim"):
+                return Resp(404, {"error": "Lead not found"})
+            self.claimed.append(url.rstrip("/").split("/")[-2])
+            return Resp(200, {"lead": {"id": self.claimed[-1], "stage": "claimed"}})
+
+        def get(self, url, headers=None, timeout=None):
+            return Resp(200, {"leads": [
+                {"id": "csv-1", "stage": "unclaimed", "source": "csv", "customerName": "Uploaded"},
+                {"id": "angi-1", "stage": "unclaimed", "source": "angi-poll", "customerName": "Angi"},
+            ]})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("app.leads._apex_auth", lambda client, jared_only=True: ("tok", {"id": "user_jared"}))
+    client = Client()
+    result = claim_uploaded_leads(20, client=client)
+    assert result["ok"] and result["via"] == "single-claim"
+    assert result["claimed"] == 1
+    assert client.claimed == ["csv-1"]
+
+
 def test_claim_uploaded_dry_run_does_not_call_the_network():
     class Boom:
         def post(self, *a, **k):

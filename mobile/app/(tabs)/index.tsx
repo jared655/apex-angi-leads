@@ -90,13 +90,17 @@ export default function DeskScreen() {
         <View style={styles.uploadBar}>
           <Text style={styles.hint}>Uploaded leads show name and state until claimed. Take 20 claims the newest 20 for you and moves them to Active.</Text>
           <Pressable
-            disabled={taking || rows.length === 0}
+            disabled={taking || groups.uploaded.length === 0}
             onPress={async () => {
               setTaking(true);
               try {
                 const result = await claimUploaded();
                 const n = result.claimed;
                 setTook(n ? `Claimed ${n} lead${n === 1 ? "" : "s"}. They're on Active.` : "No uploaded leads left to take.");
+                if (n) {
+                  setQuery("");
+                  setBucket("active");
+                }
                 clearBanner();
               } catch (err) {
                 setTook(err instanceof Error ? err.message : "Could not take those leads.");
@@ -104,7 +108,7 @@ export default function DeskScreen() {
                 setTaking(false);
               }
             }}
-            style={[styles.take, (taking || rows.length === 0) && styles.takeOff]}
+            style={[styles.take, (taking || groups.uploaded.length === 0) && styles.takeOff]}
           >
             <Text style={styles.takeText}>{taking ? "Taking…" : "Take 20"}</Text>
           </Pressable>

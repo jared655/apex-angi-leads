@@ -96,15 +96,16 @@ export default function LeadDetailScreen() {
   }
 
   const mine = lead.claimedBy === user?.id;
+  const uploaded = lead.inbox === "upload" || (lead.source || "").toLowerCase() === "csv" || (lead.externalId || "").toLowerCase().startsWith("csv-");
   const location = lead.fullAddress || [lead.city, lead.state, lead.zip].filter(Boolean).join(", ");
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <Text style={styles.kicker}>{lead.service || "Angi lead"}</Text>
+        <Text style={styles.kicker}>{lead.stage === "unclaimed" ? (uploaded ? "Uploaded lead" : "Angi lead") : lead.service || (uploaded ? "Uploaded lead" : "Angi lead")}</Text>
         <Text style={styles.name}>{lead.customerName}</Text>
         <View style={styles.badges}>
-          {lead.stage === "unclaimed" ? <Badge label="Unclaimed" tone="brass" /> : null}
+          {lead.stage === "unclaimed" ? <Badge label={uploaded ? "Uploaded Leads" : "New Leads by Angi"} tone="brass" /> : null}
           {lead.stage === "claimed" ? <Badge label={lead.needsFollowUp ? "Follow up" : "Active"} tone={lead.needsFollowUp ? "warn" : "info"} /> : null}
           {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
           {lead.stage === "sold" ? <Badge label="Sold" tone="success" /> : null}
@@ -146,7 +147,11 @@ export default function LeadDetailScreen() {
 
       {lead.stage === "unclaimed" ? (
         <View style={styles.card}>
-          <Text style={styles.body}>Name and state only until you claim this lead. One claim at a time.</Text>
+          <Text style={styles.body}>
+            {uploaded
+              ? "Name and state only until you claim this lead. Claiming moves it to Active. You can also take 20 at a time from Uploaded Leads."
+              : "Name and state only until you claim this lead."}
+          </Text>
           <Button label={busy ? "Claiming…" : "Claim this lead"} onPress={() => run(() => claim(lead.id))} disabled={busy} style={{ marginTop: 12 }} />
         </View>
       ) : null}

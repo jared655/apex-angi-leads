@@ -187,7 +187,7 @@ export default function SettingsScreen() {
           1. On a computer, open Chrome and sign in at office.angi.com (Leads page).{"\n"}
           2. DevTools (F12) → Application → Cookies → office.angi.com, or Network → any request → Request Headers → Cookie.{"\n"}
           3. Copy the entire Cookie header and paste it below. Save & poll.{"\n"}
-          4. You should see real homeowners in Unclaimed. Duplicate Angi lead ids are skipped.{"\n"}
+          4. You should see real homeowners in New Leads by Angi. Duplicate Angi lead ids are skipped.{"\n"}
           5. If poll returns 0 leads, also copy the Network XHR that lists leads and paste it as Leads API URL.
         </Text>
         {sync?.envLocked.cookie ? (
@@ -262,7 +262,7 @@ export default function SettingsScreen() {
           Samsung: Play Store → Expo Go → Scan QR code, scan the same QR.
         </Text>
         <Text style={styles.body}>
-          Expo Go on Android (SDK 53) cannot register remote push — that API was removed and would crash the app. New leads still land in Unclaimed with an in-app banner. Remote push is for a development or production build.
+          Expo Go on Android (SDK 53) cannot register remote push — that API was removed and would crash the app. New Angi leads still land in New Leads by Angi with an in-app banner. Remote push is for a development or production build.
         </Text>
         <Text style={styles.muted}>This device API: {apiBase || "/"} — phones must not use 127.0.0.1 unless the API runs on that phone.</Text>
       </View>

@@ -402,6 +402,27 @@ async def claim(request: Request):
     return snap
 
 
+@app.post("/api/claim-uploaded")
+async def claim_uploaded(request: Request):
+    """Take up to 20 Uploaded Leads onto Active for the signed-in user."""
+    if (err := _need_auth(request)):
+        return err
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    try:
+        count = int((body or {}).get("count") or 20)
+    except (TypeError, ValueError):
+        count = 20
+    try:
+        snap = dialer.claim_uploaded_leads(count, dry_run=False)
+    except Exception:
+        log.exception("uploaded claim failed")
+        return JSONResponse({"error": "Could not claim uploaded leads."}, status_code=502)
+    result = snap.get("claimResult") or {}
+    if not result.get("ok"):
+        return JSONResponse({"error": result.get("error") or "Could not claim uploaded leads.", "state": snap}, status_code=409)
+    return snap
+
+
 @app.post("/api/set-status")
 async def set_status(request: Request):
     """Didn't Answer, Follow Up, or Follow-up No Answer — same Apex endpoints the phone app uses, as Jared."""

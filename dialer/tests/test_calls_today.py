@@ -27,6 +27,7 @@ def _wire(monkeypatch, store):
                 "loginUser": {"id": "user_jared"}}
     monkeypatch.setattr("app.leads.fetch_pipeline", pipe)
     monkeypatch.setattr("app.leads.fetch_unclaimed", lambda: [])
+    monkeypatch.setattr("app.leads.fetch_uploaded", lambda: [])
     monkeypatch.setattr("app.leads.fetch_notion_by_phones", lambda *a, **k: {})
     monkeypatch.setattr("app.leads.fetch_lead_detail", lambda *a, **k: None)
     monkeypatch.setattr("app.quo.list_messages", lambda *a, **k: [])

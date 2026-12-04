@@ -358,7 +358,7 @@
     openLeadFromList(item.getAttribute("data-lead-id"));
   });
 
-  $("new-leads-list").addEventListener("click", (e) => {
+  function onNewInboxClick(e) {
     const claim = e.target.closest("[data-claim]");
     if (claim) {
       e.preventDefault();
@@ -368,7 +368,12 @@
     }
     const item = e.target.closest("[data-lead-id]");
     if (item) openLeadFromList(item.getAttribute("data-lead-id"));
-  });
+  }
+  $("new-leads-list").addEventListener("click", onNewInboxClick);
+  const uploadedList = $("uploaded-leads-list");
+  if (uploadedList) uploadedList.addEventListener("click", onNewInboxClick);
+  const takeUploaded = $("take-uploaded");
+  if (takeUploaded) takeUploaded.addEventListener("click", () => claimUploadedBatch());
 
   $("btn-status-na").addEventListener("click", () => { statusManual = false; setLeadStatus("no_answer"); });
   const btnFuNa = $("btn-status-fu-na");
@@ -445,6 +450,24 @@
       if (!err.auth) toast(err.message);
     } finally {
       statusBusy = false;
+    }
+  }
+
+  async function claimUploadedBatch() {
+    if (statusBusy) return;
+    statusBusy = true;
+    const btn = $("take-uploaded");
+    if (btn) btn.disabled = true;
+    try {
+      state = await api("/api/claim-uploaded", { method: "POST", body: JSON.stringify({ count: 20 }) });
+      const n = state && state.claimResult ? Number(state.claimResult.claimed || 0) : 0;
+      toast(n ? `Claimed ${n} uploaded lead${n === 1 ? "" : "s"}. They're on Active.` : "No uploaded leads left to take.");
+      render();
+    } catch (err) {
+      if (!err.auth) toast(err.message);
+    } finally {
+      statusBusy = false;
+      render();
     }
   }
 
@@ -1216,13 +1239,13 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", follow_ups: "Follow Up", active: "Active", unclaimed: "New Lead", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
   function openLeadFromList(id) {
     if (!id || !state) return;
-    const lead = leadById(id) || ((state.lists && state.lists.unclaimed) || []).find((l) => l && l.id === id) || null;
+    const lead = leadById(id) || ((state.lists && state.lists.unclaimed) || []).find((l) => l && l.id === id) || ((state.lists && state.lists.uploaded) || []).find((l) => l && l.id === id) || null;
     const liveCallLead = !!(state.current && state.current.id === id && (
       outboundPopPhases(state) || state.singleCall || state.awaitingStatus
     ));
@@ -1237,7 +1260,7 @@
       name: (lead && lead.name) || "Lead",
       bucket,
       bucketLabel: BUCKET_LABEL[bucket] || bucket,
-      readOnly: bucket === "unclaimed",
+      readOnly: bucket === "unclaimed" || bucket === "uploaded",
       pub: lead || null,
     });
   }
@@ -1291,7 +1314,8 @@
     const data = s.card || s.lead || s.pub || null;
     let h = "";
     if (s.limited) {
-      h = `<div class="section"><h3>New Lead</h3><p class="notes">${esc(s.name || "This lead")}${s.lead && s.lead.state ? " · " + esc(s.lead.state) : ""}</p><p class="empty">Claim this lead from the New Leads list to see their phone number and project details.</p></div>`;
+      const inboxName = s.bucket === "uploaded" ? "Uploaded Leads" : "New Leads by Angi";
+      h = `<div class="section"><h3>${esc(inboxName)}</h3><p class="notes">${esc(s.name || "This lead")}${s.lead && s.lead.state ? " · " + esc(s.lead.state) : ""}</p><p class="empty">Claim this lead from ${esc(inboxName)} to see their phone number and project details.</p></div>`;
     } else if (data) {
       h = cardHtml(data, false, { dialable: true });
       if (!s.card && !s.error) h += `<p class="empty lv-loading">Loading recent texts and notes…</p>`;
@@ -1705,11 +1729,17 @@
       toast("Skipped " + (ls.name || "a lead") + " — " + (ls.reasonLabel || ls.reason) + ".", 6000);
     }
 
-    // New Leads (unclaimed)
+    // New Leads by Angi, then Uploaded Leads
     const unclaimed = lists.unclaimed || [];
     const nc = $("new-leads-count");
     if (nc) nc.textContent = unclaimed.length ? `(${unclaimed.length})` : "";
-    renderList($("new-leads-list"), unclaimed, (l) => newLeadItem(l, sel), "No unclaimed leads right now.");
+    renderList($("new-leads-list"), unclaimed, (l) => newLeadItem(l, sel), "No Angi leads right now.");
+    const uploaded = lists.uploaded || [];
+    const uc = $("uploaded-leads-count");
+    if (uc) uc.textContent = uploaded.length ? `(${uploaded.length})` : "";
+    renderList($("uploaded-leads-list"), uploaded, (l) => newLeadItem(l, sel), "No uploaded leads right now.");
+    const takeBtn = $("take-uploaded");
+    if (takeBtn) takeBtn.disabled = !uploaded.length || statusBusy;
     maybeAlertNewLeads(state.newUnclaimed || []);
 
     // Dock Call button — this lead only, no auto-advance
@@ -2232,7 +2262,7 @@
     if (banner) {
       const n = fresh[0];
       banner.textContent = fresh.length === 1
-        ? `New lead: ${n.name || "Unnamed"} — Claim them to add to Active.`
+        ? `New Angi lead: ${n.name || "Unnamed"} — Claim them to add to Active.`
         : `${fresh.length} new leads just arrived.`;
       banner.classList.remove("hidden");
       banner.classList.remove("flash");

@@ -41,6 +41,7 @@ import {
   dialerLists,
   webDialerCall,
   webDialerClaim,
+  webDialerClaimUploaded,
   webDialerLead,
   webDialerRunning,
   webDialerSelect,
@@ -49,6 +50,7 @@ import {
 } from "./webDialer.ts";
 import { onboardingEnabled } from "./flags.ts";
 import { getLead, toPublicLead } from "./leads.ts";
+import { notifyUploadedClaim } from "./push.ts";
 import { applyCallOutcome } from "./outcomes.ts";
 import { lookupQuoLine, quoProxyList } from "./quoLookup.ts";
 import type { UserStatus } from "./types.ts";
@@ -415,6 +417,17 @@ export function registerRevamp(app: Hono): void {
     return c.json(result);
   });
 
+  app.post("/web-dialer/claim-uploaded", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const count = body.count === undefined ? 20 : Number(body.count);
+    const snap = await webDialerClaimUploaded(user.id, count);
+    const claimed = snap.claimResult?.claimed || 0;
+    if (claimed > 0) void notifyUploadedClaim(claimed, user.display_name, user.id);
+    return c.json(snap);
+  });
+
   app.post("/web-dialer/call-one", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
@@ -474,8 +487,34 @@ export function registerRevamp(app: Hono): void {
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const q = (c.req.query("q") || "").toLowerCase();
     const lists = dialerLists(user.id);
-    const hits = Object.values(lists).flat().filter((lead) => `${lead.name} ${lead.phone || ""} ${lead.state || ""}`.toLowerCase().includes(q));
-    return c.json({ leads: hits.slice(0, 20) });
+    const hits = Object.values(lists)
+      .flat()
+      .filter((lead) => `${lead.name} ${lead.phone || ""} ${lead.state || ""}`.toLowerCase().includes(q))
+      .slice(0, 20)
+      .map((lead) => {
+        const limited = lead.listName === "unclaimed" || lead.listName === "uploaded";
+        const labels: Record<string, string> = {
+          calls_today: "Calls for Today",
+          no_answer: "Didn't Answer",
+          follow_ups: "Follow Up",
+          active: "Active",
+          unclaimed: "New Leads by Angi",
+          uploaded: "Uploaded Leads",
+          sold: "Sold",
+          lost: "Lost",
+        };
+        return {
+          id: lead.id,
+          name: lead.name,
+          phone: limited ? null : lead.phone || null,
+          address: limited ? null : lead.address || null,
+          state: lead.state || null,
+          bucket: lead.listName,
+          bucketLabel: labels[lead.listName] || lead.listName,
+          readOnly: limited || lead.listName === "sold" || lead.listName === "lost",
+        };
+      });
+    return c.json({ leads: hits, results: hits, total: hits.length });
   });
 
   app.get("/web-dialer/lead/:id", async (c) => {

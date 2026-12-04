@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import config
-from app.leads import claim_lead, set_lead_status, manual_call_blocked, public_lead
+from app.leads import claim_lead, claim_uploaded_leads, set_lead_status, manual_call_blocked, public_lead
 from app.state import Dialer
 
 
@@ -82,6 +82,7 @@ def _wire(monkeypatch, pipe=None, pipe_fn=None):
     fn = pipe_fn or (lambda: pipe if pipe is not None else _pipe())
     monkeypatch.setattr("app.leads.fetch_pipeline", fn)
     monkeypatch.setattr("app.leads.fetch_unclaimed", lambda: (fn().get("unclaimed") or []))
+    monkeypatch.setattr("app.leads.fetch_uploaded", lambda: (fn().get("uploaded") or []))
     monkeypatch.setattr("app.leads.fetch_notion_by_phones", lambda *a, **k: {})
     monkeypatch.setattr("app.leads.fetch_lead_detail", lambda *a, **k: None)
     monkeypatch.setattr("app.quo.list_messages", lambda *a, **k: [])
@@ -588,6 +589,54 @@ def test_unclaimed_payload_is_name_and_state_only(tmp_path, monkeypatch):
         assert k not in u, k
     assert set(u.keys()) <= {"id", "name", "state", "listName", "stage"}
     d.shutdown()
+
+
+def test_uploaded_bucket_is_separate_and_redacted(tmp_path, monkeypatch):
+    angi = dict(UNCLAIMED, id="A1", customerName="Angi Ann", source="angi-poll", phone="8015551111", email="a@example.com", state="CO")
+    uploaded = dict(
+        UNCLAIMED,
+        id="C1",
+        customerName="Csv Cam",
+        source="csv",
+        externalId="csv-8015552222",
+        phone="8015552222",
+        email="c@example.com",
+        service="Deck",
+        state="UT",
+        fullAddress="9 Oak",
+    )
+    _wire(monkeypatch, pipe=_pipe(unclaimed=[angi, uploaded]))
+    d = Dialer(db_path=tmp_path / "upload.sqlite")
+    d.refresh_lists()
+    snap = d.snapshot()
+    assert [row["id"] for row in snap["lists"]["unclaimed"]] == ["A1"]
+    assert [row["id"] for row in snap["lists"]["uploaded"]] == ["C1"]
+    row = snap["lists"]["uploaded"][0]
+    assert row["listName"] == "uploaded" and row["name"] == "Csv Cam" and row["state"] == "UT"
+    for key in ("phone", "e164", "email", "address", "scope", "description"):
+        assert key not in row, key
+    view = d.lead_view("C1")
+    assert view["limited"] is True and view["bucket"] == "uploaded"
+    assert view["bucketLabel"] == "Uploaded Leads"
+    assert view["card"] is None
+    d.shutdown()
+
+
+def test_claim_uploaded_dry_run_does_not_call_the_network():
+    class Boom:
+        def post(self, *a, **k):
+            raise AssertionError("network POST was attempted")
+
+        def get(self, *a, **k):
+            raise AssertionError("network GET was attempted")
+
+        def close(self):
+            pass
+
+    result = claim_uploaded_leads(20, dry_run=True, client=Boom())
+    assert result["ok"] and result["dryRun"]
+    assert result["path"] == "/leads/uploaded/claim"
+    assert result["count"] == 20
 
 
 def test_follow_up_dry_run_sends_date_like_the_phone_app(tmp_path, monkeypatch):

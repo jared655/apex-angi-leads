@@ -2,7 +2,7 @@ import { parse } from "csv-parse/sync";
 import { randomUUID } from "node:crypto";
 import { db, nowIso } from "./db.ts";
 import { normalizePhone } from "./quo.ts";
-import { insertNormalizedLead } from "./leads.ts";
+import { inboxCounts, insertNormalizedLead, isUploadedLead } from "./leads.ts";
 import { listTemplates, updateTemplate } from "./templates.ts";
 import { setInviteCode } from "./backfill.ts";
 import { listUsers, setUserPassword, setUserRole, setUserStatus, toPublicUser } from "./auth.ts";
@@ -158,12 +158,20 @@ export function adminOverview() {
       },
     };
   });
-  const unclaimed = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
-  return { users, unclaimed: unclaimed.n, templates: listTemplates() };
+  const counts = inboxCounts();
+  return {
+    users,
+    unclaimed: counts.total,
+    unclaimedAngi: counts.angi,
+    unclaimedUploaded: counts.uploaded,
+    templates: listTemplates(),
+  };
 }
 
 export function reassignLead(leadId: string, toUserId: string | null, actorId: string): { ok: true } | { ok: false; error: string; status: number } {
-  const lead = db.prepare("SELECT id, stage FROM leads WHERE id = ?").get(leadId) as { id: string; stage: string } | undefined;
+  const lead = db.prepare("SELECT id, stage, source, external_id FROM leads WHERE id = ?").get(leadId) as
+    | { id: string; stage: string; source: string; external_id: string }
+    | undefined;
   if (!lead) return { ok: false, error: "Lead not found", status: 404 };
   const ts = nowIso();
   if (!toUserId) {
@@ -181,7 +189,15 @@ export function reassignLead(leadId: string, toUserId: string | null, actorId: s
   }
   db.prepare(
     `INSERT INTO lead_events (id, lead_id, user_id, type, note, created_at) VALUES (?, ?, ?, 'reassigned', ?, ?)`
-  ).run(randomUUID(), leadId, actorId, toUserId ? `Reassigned to ${toUserId}` : "Returned to New Leads", ts);
+  ).run(
+    randomUUID(),
+    leadId,
+    actorId,
+    toUserId
+      ? `Reassigned to ${toUserId}`
+      : `Returned to ${isUploadedLead(lead) ? "Uploaded Leads" : "New Leads by Angi"}`,
+    ts
+  );
   return { ok: true };
 }
 
@@ -207,10 +223,19 @@ export function adminSaveTemplate(key: string, body: string, actorId: string) {
 }
 
 export function listAllLeads(limit = 500) {
-  return db
+  const rows = db
     .prepare(
-      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, updated_at
+      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, external_id, updated_at
        FROM leads ORDER BY updated_at DESC LIMIT ?`
     )
     .all(Math.min(limit, 2000)) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    ...row,
+    inbox: isUploadedLead({
+      source: row.source == null ? null : String(row.source),
+      external_id: row.external_id == null ? null : String(row.external_id),
+    })
+      ? "upload"
+      : "angi",
+  }));
 }

@@ -43,7 +43,8 @@ def test_search_every_bucket_and_name(tmp_path, monkeypatch):
     assert d.search_leads("9095550177")["results"][0]["bucket"] == "lost"
     # New Leads: name matches, but the phone-less public view never exposes contact info
     nl = d.search_leads("brand")["results"][0]
-    assert nl["bucket"] == "unclaimed" and nl["phone"] is None and nl["address"] is None
+    assert nl["bucket"] == "unclaimed" and nl["bucketLabel"] == "New Leads by Angi"
+    assert nl["phone"] is None and nl["address"] is None
     # several matches -> a list
     many = d.search_leads("o")  # one letter is a name search
     assert many["total"] >= 2

@@ -65,6 +65,7 @@ class Dialer:
             "follow_ups": [],
             "active": [],
             "unclaimed": [],
+            "uploaded": [],
         }
         self.list_counts: dict[str, int] = {k: 0 for k in self.lists}
         self.dial_list: str = "no_answer"
@@ -607,7 +608,7 @@ class Dialer:
             pub = public_lead(raw, skip_reason=reason, list_name=list_name)
             return raw, pub, reason
 
-        lists_pub: dict[str, list[dict]] = {k: [] for k in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed")}
+        lists_pub: dict[str, list[dict]] = {k: [] for k in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed", "uploaded")}
         raw_by_id: dict[str, dict] = {}
         skipped: list[dict] = []
         for name in ("no_answer", "follow_ups", "active"):
@@ -618,9 +619,34 @@ class Dialer:
                     raw_by_id[raw["id"]] = raw
                 if reason:
                     skipped.append({"lead": pub, "reason": reason, "list": name})
+        angi_rows: list[dict] = []
+        uploaded_rows: list[dict] = []
+        seen_upload: set[str] = set()
+        for lead in pipe.get("uploaded") or []:
+            lid = lead.get("id")
+            if lid and lid in seen_upload:
+                continue
+            if lid:
+                seen_upload.add(lid)
+            uploaded_rows.append(lead)
         for lead in pipe.get("unclaimed") or []:
+            if leadsmod.is_uploaded_lead(lead):
+                lid = lead.get("id")
+                if lid and lid in seen_upload:
+                    continue
+                if lid:
+                    seen_upload.add(lid)
+                uploaded_rows.append(lead)
+            else:
+                angi_rows.append(lead)
+        for lead in angi_rows:
             pub = public_lead(lead, list_name="unclaimed")
             lists_pub["unclaimed"].append(pub)
+            if lead.get("id"):
+                raw_by_id[lead["id"]] = lead
+        for lead in uploaded_rows:
+            pub = public_lead(lead, list_name="uploaded")
+            lists_pub["uploaded"].append(pub)
             if lead.get("id"):
                 raw_by_id[lead["id"]] = lead
 
@@ -938,7 +964,7 @@ class Dialer:
             snap["claimResult"] = result
             self._emit("state")
             return snap
-        # Refresh so it leaves New Leads and appears on Active — same as the phone app.
+        # Refresh so it leaves the new-leads inbox and appears on Active — same as the phone app.
         try:
             self.refresh_lists(emit_new=False)
         except Exception:
@@ -960,6 +986,32 @@ class Dialer:
                 if pub.get("listName") != "active" and (pub.get("stage") == "claimed" and not pub.get("needsFollowUp")):
                     pass
         self._preload_card_async()
+        snap = self.snapshot()
+        snap["claimResult"] = result
+        self._emit("claimed", snap)
+        return snap
+
+    def claim_uploaded_leads(self, count: int = 20, *, dry_run: bool = False) -> dict:
+        """Take up to 20 Uploaded Leads onto Active for the signed-in user. Does not touch an in-progress call."""
+        result = leadsmod.claim_uploaded_leads(count, dry_run=dry_run)
+        if dry_run:
+            with self.lock:
+                snap = self.snapshot()
+            snap["claimPreview"] = result
+            return snap
+        if not result.get("ok"):
+            with self.lock:
+                self.last_error = result.get("error") or "Could not claim uploaded leads."
+                snap = self.snapshot()
+            snap["claimResult"] = result
+            self._emit("state")
+            return snap
+        try:
+            self.refresh_lists(emit_new=False)
+        except Exception:
+            log.exception("refresh after uploaded claim")
+        with self.lock:
+            self.last_error = None
         snap = self.snapshot()
         snap["claimResult"] = result
         self._emit("claimed", snap)
@@ -1296,7 +1348,8 @@ class Dialer:
         "no_answer": "Didn't Answer",
         "follow_ups": "Follow Up",
         "active": "Active",
-        "unclaimed": "New Lead",
+        "unclaimed": "New Leads by Angi",
+        "uploaded": "Uploaded Leads",
         "sold": "Sold",
         "lost": "Lost",
     }
@@ -1323,7 +1376,7 @@ class Dialer:
         return rows
 
     def _search_hit(self, pub: dict, raw: dict | None, bucket: str) -> dict:
-        limited = bucket == "unclaimed"
+        limited = bucket in {"unclaimed", "uploaded"}
         return {
             "id": pub.get("id"),
             "name": pub.get("name") or (raw or {}).get("customerName") or "Unknown",
@@ -1346,7 +1399,7 @@ class Dialer:
             raw_map = dict(getattr(self, "_raw_by_id", {}) or {})
         seen: set[str] = set()
         hits: list[dict] = []
-        for bucket in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed"):
+        for bucket in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed", "uploaded"):
             for pub in lists.get(bucket) or []:
                 lid = pub.get("id")
                 if not lid or lid in seen:
@@ -1398,7 +1451,7 @@ class Dialer:
         if not pub:
             raise ValueError("Lead not found.")
         label = self.BUCKET_LABELS.get(bucket, bucket)
-        if bucket == "unclaimed":
+        if bucket in {"unclaimed", "uploaded"}:
             return {"lead": pub, "card": None, "bucket": bucket, "bucketLabel": label, "limited": True, "readOnly": True}
         cached = self._cached_card(lead_id, ttl=30.0)
         if cached:
@@ -1621,7 +1674,7 @@ class Dialer:
             card = self.current_card
             rows_to_stamp = []
             for name, rows in self.lists.items():
-                if name == "unclaimed":
+                if name in {"unclaimed", "uploaded"}:
                     continue
                 rows_to_stamp.extend(rows)
             if current:
@@ -1633,9 +1686,24 @@ class Dialer:
             self._stamp_local_counts(pub)
 
     def refresh_unclaimed(self) -> dict:
-        """Lightweight New Leads poll. Does not touch the other lists."""
+        """Lightweight poll for New Leads by Angi and Uploaded Leads. Does not touch the other lists."""
         fresh = leadsmod.fetch_unclaimed()
+        uploaded_rows: list[dict] | None
+        try:
+            uploaded_rows = leadsmod.fetch_uploaded()
+        except Exception:
+            log.exception("uploaded leads poll failed")
+            uploaded_rows = None
+            keep_uploaded = True
+        else:
+            keep_uploaded = False
+        if uploaded_rows is None and not keep_uploaded:
+            uploaded_rows = [lead for lead in fresh if leadsmod.is_uploaded_lead(lead)]
+            fresh = [lead for lead in fresh if not leadsmod.is_uploaded_lead(lead)]
+        elif uploaded_rows is not None:
+            fresh = [lead for lead in fresh if not leadsmod.is_uploaded_lead(lead)]
         pubs = [public_lead(l, list_name="unclaimed") for l in fresh]
+        uploaded_pubs = [public_lead(l, list_name="uploaded") for l in (uploaded_rows or [])]
         new_arrivals: list[dict] = []
         with self.lock:
             now_ids = {p["id"] for p in pubs if p.get("id")}
@@ -1646,10 +1714,17 @@ class Dialer:
             self.known_unclaimed = now_ids
             self.lists["unclaimed"] = pubs
             self.list_counts["unclaimed"] = len(pubs)
+            if not keep_uploaded:
+                self.lists["uploaded"] = uploaded_pubs
+                self.list_counts["uploaded"] = len(uploaded_pubs)
             raw = dict(getattr(self, "_raw_by_id", {}))
             for l in fresh:
                 if l.get("id"):
                     raw[l["id"]] = l
+            if not keep_uploaded:
+                for l in uploaded_rows or []:
+                    if l.get("id"):
+                        raw[l["id"]] = l
             self._raw_by_id = raw
             if new_arrivals:
                 self.new_unclaimed = new_arrivals
@@ -2005,7 +2080,7 @@ class Dialer:
         if not lead:
             return
         # Don't fetch or emit phone/address/project details for unclaimed New Leads.
-        if (lead.get("listName") == "unclaimed") or ((raw or {}).get("stage") == "unclaimed") or (lead.get("stage") == "unclaimed"):
+        if lead.get("listName") in {"unclaimed", "uploaded"} or ((raw or {}).get("stage") == "unclaimed") or (lead.get("stage") == "unclaimed"):
             with self.lock:
                 if self.current and self.current.get("id") == lead.get("id"):
                     self.current_card = None
@@ -2287,7 +2362,7 @@ class Dialer:
         except Exception:
             log.exception("inbound lead lookup failed")
             return None, None
-        for key in ("no_answer", "follow_ups", "active", "unclaimed"):
+        for key in ("no_answer", "follow_ups", "active", "unclaimed", "uploaded"):
             for raw in pipe.get(key) or []:
                 if leadsmod.last10((raw or {}).get("phone")) == want:
                     pub = public_lead(raw, list_name=key)

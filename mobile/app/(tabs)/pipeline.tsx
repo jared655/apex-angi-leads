@@ -24,7 +24,7 @@ export default function PipelineScreen() {
       {!loading && !error && mine.length === 0 ? (
         <EmptyState
           title="Nothing claimed yet"
-          body="Claim a lead from Unclaimed and it moves here — only you see the client details in this pipeline. Follow up, mark sold, or mark lost from the lead sheet."
+          body="Claim a lead from New Leads by Angi or take uploaded leads, and it moves here — only you see the client details in this pipeline. Follow up, mark sold, or mark lost from the lead sheet."
         />
       ) : null}
       {follow.map((lead) => (

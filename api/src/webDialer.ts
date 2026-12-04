@@ -2,15 +2,18 @@ import { findUserById } from "./auth.ts";
 import { getCallsToday } from "./dialerState.ts";
 import { leadAccess } from "./access.ts";
 import {
+  claimLead,
+  claimUploadedLeads,
   getLead,
+  isUploadedLead,
   listArchive,
   listMine,
   listNoAnswer,
   listUnclaimed,
+  listUploaded,
   toPublicLead,
 } from "./leads.ts";
 import { applyCallOutcome } from "./outcomes.ts";
-import { claimLead } from "./leads.ts";
 import { normalizePhone } from "./quo.ts";
 import { quoProxyList } from "./quoLookup.ts";
 import type { LeadPublic } from "./types.ts";
@@ -76,13 +79,24 @@ export function resetWebDialerSessions(): void {
   sessions.clear();
 }
 
+const BUCKET_LABEL: Record<string, string> = {
+  calls_today: "Calls for Today",
+  no_answer: "Didn't Answer",
+  follow_ups: "Follow Up",
+  active: "Active",
+  unclaimed: "New Leads by Angi",
+  uploaded: "Uploaded Leads",
+  sold: "Sold",
+  lost: "Lost",
+};
+
 function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLead {
   if (limited) {
     return {
       id: lead.id,
       name: lead.customerName,
       state: lead.state,
-      listName: "unclaimed",
+      listName,
       stage: "unclaimed",
       manualCallOk: false,
     };
@@ -117,6 +131,7 @@ export function dialerLists(userId: string) {
   const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false));
   return {
     unclaimed: listUnclaimed(userId).map((lead) => mapLead(lead, "unclaimed", true)),
+    uploaded: listUploaded(userId).map((lead) => mapLead(lead, "uploaded", true)),
     calls_today: today,
     no_answer: listNoAnswer(userId).map((lead) => mapLead(lead, "no_answer", false)),
     follow_ups: follow,
@@ -204,9 +219,17 @@ export async function webDialerLead(userId: string, leadId: string) {
   if (access === "hidden") return { error: "Lead not found", status: 404 as const };
   const limited = access !== "full" || row.stage === "unclaimed";
   const pub = toPublicLead(row, userId);
-  const lead = mapLead(pub, row.stage === "unclaimed" ? "unclaimed" : "active", limited || row.stage === "unclaimed");
+  const listName = row.stage === "unclaimed" ? (isUploadedLead(row) ? "uploaded" : "unclaimed") : "active";
+  const lead = mapLead(pub, listName, limited || row.stage === "unclaimed");
   const card = limited ? lead : await cardFor(userId, lead);
-  return { lead, card, bucket: lead.listName, bucketLabel: lead.listName, limited, readOnly: false };
+  return {
+    lead,
+    card,
+    bucket: lead.listName,
+    bucketLabel: BUCKET_LABEL[lead.listName] || lead.listName,
+    limited,
+    readOnly: limited,
+  };
 }
 
 export async function webDialerClaim(userId: string, leadId: string) {
@@ -219,6 +242,19 @@ export async function webDialerClaim(userId: string, leadId: string) {
   session.dialList = "active";
   session.phase = "idle";
   return webDialerSnapshot(userId);
+}
+
+export async function webDialerClaimUploaded(userId: string, count = 20) {
+  const result = claimUploadedLeads(userId, count);
+  const session = sessionFor(userId);
+  const busy = session.awaitingStatus || session.running || session.phase !== "idle";
+  if (!busy && result.claimed > 0) {
+    session.dialList = "active";
+    session.current = null;
+    session.selectedId = null;
+  }
+  const snap = await webDialerSnapshot(userId);
+  return { ...snap, claimResult: { ok: true, claimed: result.claimed } };
 }
 
 export async function webDialerCall(userId: string, leadId: string) {

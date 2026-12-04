@@ -1,5 +1,8 @@
 export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost";
 
+/** Which new-leads inbox an unclaimed lead belongs to. Claimed leads keep the value for where they came from. */
+export type LeadInbox = "angi" | "upload";
+
 export type UserRole = "admin" | "rep";
 export type UserStatus = "pending" | "active" | "disabled";
 
@@ -121,6 +124,7 @@ export type LeadPublic = {
   angiNotice: string | null;
   interview: InterviewItem[] | null;
   source: string;
+  inbox: LeadInbox;
   callId: string | null;
   stage: LeadStage;
   claimedBy: string | null;
@@ -139,7 +143,7 @@ export type LeadPublic = {
 };
 
 export type AppEvent =
-  | { type: "lead.created"; leadId: string }
+  | { type: "lead.created"; leadId: string; inbox?: LeadInbox }
   | { type: "lead.updated"; leadId: string }
   | { type: "lead.claimed"; leadId: string; userId: string }
   | { type: "sync.completed"; inserted: number; skipped: number };

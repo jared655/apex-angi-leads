@@ -428,21 +428,47 @@ def count_no_answer_attempts(lead: dict) -> int:
     return n
 
 
+def is_uploaded_lead(lead: dict | None) -> bool:
+    """Admin lead-list CSV upload. Angi exports (source angi-csv) are not uploads."""
+    if not lead:
+        return False
+    inbox = str(lead.get("inbox") or "").strip().lower()
+    if inbox == "upload":
+        return True
+    if inbox == "angi":
+        return False
+    source = str(lead.get("source") or "").strip().lower()
+    external = str(lead.get("externalId") or lead.get("external_id") or "").strip().lower()
+    return source == "csv" or external.startswith("csv-")
+
+
+def new_inbox_name(lead: dict | None, list_name: str | None) -> str | None:
+    """'unclaimed' or 'uploaded' when this row is still a new-leads inbox, else None."""
+    if list_name in {"active", "no_answer", "follow_ups", "calls_today", "sold", "lost"}:
+        return None
+    stage = (lead or {}).get("stage")
+    if list_name not in {"unclaimed", "uploaded"} and stage != "unclaimed":
+        return None
+    if list_name == "uploaded" or is_uploaded_lead(lead):
+        return "uploaded"
+    return "unclaimed"
+
+
 def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | None = None) -> dict:
     """Safe subset for the UI.
 
-    Unclaimed New Leads only expose name and state (plus id) until Jared claims them.
-    Phone, email, address, and project details are not sent to the browser for that list.
+    New Leads by Angi and Uploaded Leads only expose name and state (plus id)
+    until someone claims them. Phone, email, address, and project details are
+    not sent to the browser for those lists.
     """
-    stage = lead.get("stage")
-    is_unclaimed = list_name == "unclaimed" or stage == "unclaimed"
+    inbox_name = new_inbox_name(lead, list_name)
     region = lead_region(lead)
-    if is_unclaimed:
+    if inbox_name:
         return {
             "id": lead.get("id"),
             "name": lead.get("customerName") or lead.get("name") or "Unknown",
             "state": region,
-            "listName": "unclaimed",
+            "listName": inbox_name,
             "stage": "unclaimed",
         }
 
@@ -1052,7 +1078,9 @@ LIST_NO_ANSWER = "no_answer"
 LIST_FOLLOW_UPS = "follow_ups"
 LIST_ACTIVE = "active"
 LIST_UNCLAIMED = "unclaimed"
+LIST_UPLOADED = "uploaded"
 DIAL_LISTS = (LIST_NO_ANSWER, LIST_FOLLOW_UPS, LIST_ACTIVE)
+UPLOAD_CLAIM_BATCH = 20
 
 
 def _transient_network_error(exc: Exception) -> bool:
@@ -1154,6 +1182,7 @@ def fetch_pipeline(client: httpx.Client | None = None) -> dict:
             LIST_FOLLOW_UPS: [],
             LIST_ACTIVE: [],
             LIST_UNCLAIMED: [],
+            LIST_UPLOADED: [],
             "loginUser": user,
         }
 
@@ -1172,9 +1201,31 @@ def fetch_pipeline(client: httpx.Client | None = None) -> dict:
                 out[LIST_FOLLOW_UPS].append(lead)
             else:
                 out[LIST_ACTIVE].append(lead)
-        for lead in get("/leads/unclaimed"):
-            if lead.get("stage") == "unclaimed":
-                out[LIST_UNCLAIMED].append(lead)
+        unclaimed_rows = [lead for lead in get("/leads/unclaimed") if lead.get("stage") == "unclaimed"]
+        uploaded_rows: list[dict] = []
+        uploaded_missing = False
+        try:
+            uploaded_rows = [lead for lead in get("/leads/uploaded") if lead.get("stage") == "unclaimed"]
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                uploaded_missing = True
+            else:
+                raise
+        if uploaded_missing:
+            uploaded_rows = [lead for lead in unclaimed_rows if is_uploaded_lead(lead)]
+            unclaimed_rows = [lead for lead in unclaimed_rows if not is_uploaded_lead(lead)]
+        else:
+            seen = {lead.get("id") for lead in uploaded_rows}
+            angi_rows = []
+            for lead in unclaimed_rows:
+                if is_uploaded_lead(lead) and lead.get("id") not in seen:
+                    uploaded_rows.append(lead)
+                    seen.add(lead.get("id"))
+                elif not is_uploaded_lead(lead):
+                    angi_rows.append(lead)
+            unclaimed_rows = angi_rows
+        out[LIST_UNCLAIMED] = unclaimed_rows
+        out[LIST_UPLOADED] = uploaded_rows
         return out
     finally:
         if own:
@@ -1339,6 +1390,7 @@ def manual_call_blocked(lead: dict, messages: list[dict] | None = None) -> str |
 
 
 CLAIM_PATH = "/leads/{id}/claim"
+UPLOADED_CLAIM_PATH = "/leads/uploaded/claim"
 NO_ANSWER_PATH = "/leads/{id}/no-answer"
 FOLLOW_UP_PATH = "/leads/{id}/follow-up"
 SOLD_PATH = "/leads/{id}/sold"
@@ -1347,8 +1399,31 @@ ACTIVE_PATH = "/leads/{id}/active"
 
 
 
+def fetch_uploaded(client: httpx.Client | None = None) -> list[dict] | None:
+    """Uploaded Leads inbox. None means this API has no /leads/uploaded route yet."""
+    own = client is None
+    client = client or httpx.Client()
+    try:
+        try:
+            token, _user = _apex_auth(client, jared_only=True)
+        except RuntimeError:
+            token, _user = _apex_auth(client, jared_only=False)
+        r = client.get(
+            f"{config.APEX_API_BASE}/leads/uploaded",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=30,
+        )
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return [l for l in _rows(r.json()) if (l.get("stage") or "unclaimed") == "unclaimed"]
+    finally:
+        if own:
+            client.close()
+
+
 def fetch_unclaimed(client: httpx.Client | None = None) -> list[dict]:
-    """Shared unclaimed inbox — same list the phone app shows as New Leads."""
+    """New Leads by Angi — incoming Angi leads, not admin uploads."""
     own = client is None
     client = client or httpx.Client()
     try:
@@ -1416,6 +1491,44 @@ def claim_lead(lead_id: str, *, dry_run: bool = False, client: httpx.Client | No
             return {"ok": False, "error": body.get("error") or f"Claim failed (HTTP {r.status_code})", **preview}
         lead = body.get("lead", body)
         return {"ok": True, "dryRun": False, "lead": lead, **preview}
+    finally:
+        if own:
+            client.close()
+
+
+def claim_uploaded_leads(count: int = UPLOAD_CLAIM_BATCH, *, dry_run: bool = False, client: httpx.Client | None = None) -> dict:
+    """POST /leads/uploaded/claim. Takes up to 20 uploaded leads onto Active for this user."""
+    n = UPLOAD_CLAIM_BATCH if count is None else max(0, min(UPLOAD_CLAIM_BATCH, int(count)))
+    path = UPLOADED_CLAIM_PATH
+    url = f"{config.APEX_API_BASE}{path}"
+    preview = {
+        "method": "POST",
+        "path": path,
+        "url": url,
+        "count": n,
+        "effect": "Up to 20 uploaded leads become claimed/Active for this user. Angi leads are not included.",
+    }
+    if dry_run:
+        return {"ok": True, "dryRun": True, "claimed": 0, **preview}
+    own = client is None
+    client = client or httpx.Client()
+    try:
+        token, user = _apex_auth(client, jared_only=True)
+        preview["loginUserId"] = user.get("id")
+        r = client.post(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"count": n},
+            timeout=45,
+        )
+        body = {}
+        try:
+            body = r.json()
+        except Exception:
+            body = {}
+        if r.status_code >= 400:
+            return {"ok": False, "error": body.get("error") or f"Claim failed (HTTP {r.status_code})", **preview}
+        return {"ok": True, "dryRun": False, "claimed": int(body.get("claimed") or 0), "leads": body.get("leads") or [], **preview}
     finally:
         if own:
             client.close()

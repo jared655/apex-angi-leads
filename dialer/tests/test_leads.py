@@ -147,6 +147,20 @@ def test_client_card_includes_history():
     assert pub["e164"] == "+14155550101"
 
 
+def test_public_lead_keeps_every_phone():
+    pub = public_lead({
+        "id": "P",
+        "customerName": "Pat Permit",
+        "phone": "801-555-3101",
+        "phones": ["801-555-3101", "801-555-3102"],
+        "stage": "claimed",
+    }, list_name="active")
+    assert pub["phone"] == "801-555-3101"
+    assert pub["phones"] == ["801-555-3101", "801-555-3102"]
+    single = public_lead({"id": "S", "customerName": "Solo", "phone": "8015552101", "stage": "claimed"}, list_name="active")
+    assert single["phones"] == ["8015552101"]
+
+
 def test_lead_region():
     assert lead_region({"state": "ut"}) == "UT"
     assert lead_region({"state": "Utah"}) == "UT"

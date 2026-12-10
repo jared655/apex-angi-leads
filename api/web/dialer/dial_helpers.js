@@ -29,6 +29,15 @@
     return String(lead.phone || lead.e164 || "").trim();
   }
 
+  function leadPhones(lead) {
+    if (!lead) return [];
+    if (Array.isArray(lead.phones) && lead.phones.length) {
+      return lead.phones.map(function (phone) { return String(phone || "").trim(); }).filter(Boolean);
+    }
+    var one = leadPhone(lead);
+    return one ? [one] : [];
+  }
+
   function isUnclaimed(lead, flags) {
     if (flags && flags.limited) return true;
     if (!lead) return false;
@@ -97,6 +106,7 @@
     return (
       '<button type="button" class="' + cls + '"' + disabled +
       ' data-dial-lead="' + esc(id) + '"' +
+      ' data-phone="' + esc(phone) + '"' +
       ' aria-label="' + esc(ok ? "Call " + phone : label) + '"' +
       ' title="' + esc(label) + '">' +
       PHONE_ICON +
@@ -104,14 +114,41 @@
     );
   }
 
+  function badPhoneButtonHtml(lead, phone, only) {
+    if (!lead || !lead.id || !phone) return "";
+    return (
+      '<button type="button" class="btn-bad-phone"' +
+      ' data-bad-phone="' + esc(phone) + '"' +
+      ' data-bad-lead="' + esc(lead.id) + '"' +
+      ' data-bad-name="' + esc(lead.name || "") + '"' +
+      ' data-bad-only="' + (only ? "1" : "0") + '">Bad phone number</button>'
+    );
+  }
+
+  function phoneLinesHtml(lead, state, flags) {
+    var phones = leadPhones(lead);
+    if (!phones.length) return "";
+    flags = flags || {};
+    var hideBad = !!(flags.hideBad || flags.readOnly || flags.limited || isUnclaimed(lead, flags) || isReadOnly(lead, flags));
+    return phones.map(function (phone) {
+      var one = Object.assign({}, lead, { phone: phone, e164: phone });
+      var dial = phoneDialButtonHtml(one, state, flags);
+      var bad = hideBad ? "" : badPhoneButtonHtml(lead, phone, phones.length === 1);
+      return '<div class="phone-line">' + dial + bad + "</div>";
+    }).join("");
+  }
+
   const api = {
     BUSY_PHASES,
     esc,
     leadPhone,
+    leadPhones,
     callBlockReason,
     canStartManualCall,
     callBlockLabel,
     phoneDialButtonHtml,
+    badPhoneButtonHtml,
+    phoneLinesHtml,
   };
   root.ApexDialHelpers = api;
   if (typeof module !== "undefined" && module.exports) {

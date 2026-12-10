@@ -819,3 +819,44 @@ input:focus { border-color: var(--gold); }
 .fu-chip:hover, .fu-chip:focus { border-color: var(--gold); outline: 0; }
 .fu-chip.on { background: var(--gold); color: #1a1406; border-color: var(--gold); }
 .fu-picked { color: var(--muted); font-size: 13px; margin-left: 4px; }
+
+.phone-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.btn-bad-phone {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #7a2428;
+  background: transparent;
+  color: #f0b4b4;
+  cursor: pointer;
+}
+.btn-bad-phone:hover, .btn-bad-phone:focus { background: #3a1c20; outline: 2px solid #7a2428; outline-offset: 1px; }
+.bad-phone-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(4, 8, 16, .55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.bad-phone-confirm.hidden { display: none; }
+.bad-phone-card {
+  width: min(460px, 100%);
+  background: #1a2238;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+}
+.lv-kicker .phone-line { text-transform: none; letter-spacing: 0; font-weight: 600; }

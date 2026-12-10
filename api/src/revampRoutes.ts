@@ -39,6 +39,7 @@ import {
 import { getSetting } from "./db.ts";
 import {
   dialerLists,
+  webDialerBadPhone,
   webDialerCall,
   webDialerClaim,
   webDialerClaimUploaded,
@@ -50,6 +51,7 @@ import {
 } from "./webDialer.ts";
 import { onboardingEnabled } from "./flags.ts";
 import { getLead, toPublicLead } from "./leads.ts";
+import { listBadPhoneRecords } from "./phones.ts";
 import { notifyUploadedClaim } from "./push.ts";
 import { applyCallOutcome } from "./outcomes.ts";
 import { lookupQuoLine, quoProxyList } from "./quoLookup.ts";
@@ -194,7 +196,7 @@ export function registerRevamp(app: Hono): void {
     const user = userFrom(c);
     const deny = adminOnly(user?.id || null);
     if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
-    return c.json({ leads: listAllLeads() });
+    return c.json({ leads: listAllLeads(), badPhones: listBadPhoneRecords(user!.id, true) });
   });
 
   app.post("/admin/leads/:id/reassign", async (c) => {
@@ -428,6 +430,15 @@ export function registerRevamp(app: Hono): void {
     return c.json(snap);
   });
 
+  app.post("/web-dialer/bad-phone", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await webDialerBadPhone(user.id, String(body.leadId || ""), String(body.phone || ""));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
   app.post("/web-dialer/call-one", async (c) => {
     const user = userFrom(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
@@ -489,7 +500,7 @@ export function registerRevamp(app: Hono): void {
     const lists = dialerLists(user.id);
     const hits = Object.values(lists)
       .flat()
-      .filter((lead) => `${lead.name} ${lead.phone || ""} ${lead.state || ""}`.toLowerCase().includes(q))
+      .filter((lead) => `${lead.name} ${lead.phone || ""} ${(lead.phones || []).join(" ")} ${lead.state || ""}`.toLowerCase().includes(q))
       .slice(0, 20)
       .map((lead) => {
         const limited = lead.listName === "unclaimed" || lead.listName === "uploaded";
@@ -502,9 +513,10 @@ export function registerRevamp(app: Hono): void {
           uploaded: "Uploaded Leads",
           sold: "Sold",
           lost: "Lost",
+          bad_phone: "Bad Phone Number",
         };
         return {
-          id: lead.id,
+          id: lead.leadId || lead.id,
           name: lead.name,
           phone: limited ? null : lead.phone || null,
           address: limited ? null : lead.address || null,

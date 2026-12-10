@@ -1,4 +1,4 @@
-export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost";
+export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost" | "bad_phone";
 
 /** Which new-leads inbox an unclaimed lead belongs to. Claimed leads keep the value for where they came from. */
 export type LeadInbox = "angi" | "upload";
@@ -71,6 +71,8 @@ export type NormalizedLead = {
   angiUrl?: string | null;
   customerName: string;
   phone?: string | null;
+  /** Every number on an uploaded row. `phone` stays the first one. */
+  phones?: string[] | null;
   email?: string | null;
   addressLine1?: string | null;
   city?: string | null;
@@ -113,6 +115,8 @@ export type LeadPublic = {
   angiUrl: string | null;
   customerName: string;
   phone: string | null;
+  /** Active numbers, first is the same as `phone`. Null when the viewer cannot see contact details. */
+  phones: string[] | null;
   email: string | null;
   addressLine1: string | null;
   city: string | null;

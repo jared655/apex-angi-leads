@@ -1,8 +1,8 @@
 import { parse } from "csv-parse/sync";
 import { randomUUID } from "node:crypto";
 import { db, nowIso } from "./db.ts";
-import { normalizePhone } from "./quo.ts";
 import { inboxCounts, insertNormalizedLead, isUploadedLead } from "./leads.ts";
+import { activePhones, collectPhones, isPhoneHeader, knownPhoneKeys, phoneKey } from "./phones.ts";
 import { listTemplates, updateTemplate } from "./templates.ts";
 import { setInviteCode } from "./backfill.ts";
 import { listUsers, setUserPassword, setUserRole, setUserStatus, toPublicUser } from "./auth.ts";
@@ -33,27 +33,22 @@ export function suggestMapping(headers: string[]): ColumnMap {
   return mapping;
 }
 
-function phoneKey(raw: string | null | undefined): string | null {
-  const e164 = normalizePhone(raw);
-  if (!e164) return null;
-  const digits = e164.replace(/\D/g, "");
-  return digits.length >= 10 ? digits.slice(-10) : null;
+export function existingPhones(): Set<string> {
+  return knownPhoneKeys().active;
 }
 
-export function existingPhones(): Set<string> {
-  const rows = db.prepare("SELECT phone FROM leads WHERE phone IS NOT NULL AND TRIM(phone) != ''").all() as Array<{ phone: string }>;
-  const set = new Set<string>();
-  for (const row of rows) {
-    const key = phoneKey(row.phone);
-    if (key) set.add(key);
-  }
-  return set;
+/** Mapped phone column first, then any other phone-like column (Phone 2, Alt Phone, Mobile). */
+export function phoneColumns(headers: string[], mappedPhone?: string): string[] {
+  const extras = headers.filter((header) => header !== mappedPhone && isPhoneHeader(header));
+  if (mappedPhone && headers.includes(mappedPhone)) return [mappedPhone, ...extras];
+  return extras;
 }
 
 export type PreviewRow = {
   line: number;
   name: string;
   phone: string | null;
+  phones: string[];
   email: string | null;
   city: string | null;
   state: string | null;
@@ -68,22 +63,26 @@ export function previewCsv(text: string, mapping?: ColumnMap): { headers: string
   const headers = records[0] ? Object.keys(records[0]) : [];
   const map = { ...suggestMapping(headers), ...(mapping || {}) };
   if (!map.name) throw new Error("Map a name column before importing");
-  const known = existingPhones();
+  const known = knownPhoneKeys();
+  const columns = phoneColumns(headers, map.phone);
   const seen = new Set<string>();
   const rows: PreviewRow[] = records.map((record, index) => {
     const name = (record[map.name || ""] || "").trim();
-    const phoneRaw = map.phone ? (record[map.phone] || "").trim() : "";
-    const key = phoneKey(phoneRaw);
+    const raws = columns.map((header) => (record[header] || "").trim()).filter(Boolean);
+    const parsed = collectPhones(raws);
+    const keys = parsed.map((phone) => phone.key);
     let duplicate = false;
     let error: string | null = null;
     if (!name) error = "Missing name";
-    else if (map.phone && phoneRaw && !key) error = "Phone could not be read";
-    else if (key && (known.has(key) || seen.has(key))) duplicate = true;
-    if (key) seen.add(key);
+    else if (raws.length > 0 && parsed.length === 0) error = "Phone could not be read";
+    else if (keys.some((key) => known.active.has(key) || seen.has(key))) duplicate = true;
+    else if (keys.some((key) => known.bad.has(key))) error = "Known bad number";
+    for (const key of keys) seen.add(key);
     return {
       line: index + 2,
       name,
-      phone: phoneRaw || null,
+      phone: parsed[0]?.display || null,
+      phones: parsed.map((phone) => phone.display),
       email: map.email ? (record[map.email] || "").trim() || null : null,
       city: map.city ? (record[map.city] || "").trim() || null : null,
       state: map.state ? (record[map.state] || "").trim() || null : null,
@@ -118,6 +117,7 @@ export function commitCsv(text: string, mapping?: ColumnMap): { created: number;
       externalId,
       customerName: row.name,
       phone: row.phone,
+      phones: row.phones,
       email: row.email,
       city: row.city,
       state: row.state,
@@ -228,9 +228,10 @@ export function listAllLeads(limit = 500) {
       `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, external_id, updated_at
        FROM leads ORDER BY updated_at DESC LIMIT ?`
     )
-    .all(Math.min(limit, 2000)) as Array<Record<string, unknown>>;
+    .all(Math.min(limit, 2000)) as Array<Record<string, unknown> & { id: string; phone: string | null }>;
   return rows.map((row) => ({
     ...row,
+    phones: activePhones(row.id, row.phone),
     inbox: isUploadedLead({
       source: row.source == null ? null : String(row.source),
       external_id: row.external_id == null ? null : String(row.external_id),

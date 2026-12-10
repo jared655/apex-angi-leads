@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS user_templates (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_quo_number ON users(quo_number) WHERE quo_number IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS lead_phones (
+  id TEXT PRIMARY KEY,
+  lead_id TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  phone_key TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  bad_at TEXT,
+  bad_by TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_lead_phones_lead ON lead_phones(lead_id);
+CREATE INDEX IF NOT EXISTS idx_lead_phones_key ON lead_phones(phone_key);
+
 CREATE TABLE IF NOT EXISTS app_invites (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

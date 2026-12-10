@@ -117,6 +117,6 @@ globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push
 db.prepare("UPDATE leads SET stage = 'claimed' WHERE id = ?").run(batch[0]!.id);
 await markNoAnswer(batch[0]!.id, "user_jared", "again");
 globalThis.fetch = realFetch;
-if (sent.length !== 1 || /it's Jared with APEX Drafting/.test(sent[0]!.content)) fail("repeat must use the legacy text", sent);
+if (sent.length !== 1 || !/it's Jared with APEX Drafting\. I tried reaching you about your project request, sorry I missed you!/.test(sent[0]!.content)) fail("repeat must use text B", sent);
 
 console.log("OK: first-contact text — name/fallback, first-vs-repeat, and 10-lead run");

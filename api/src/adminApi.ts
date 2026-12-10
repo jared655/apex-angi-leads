@@ -96,8 +96,22 @@ export function previewCsv(text: string, mapping?: ColumnMap): { headers: string
   return { headers, mapping: map, rows };
 }
 
-export function commitCsv(text: string, mapping?: ColumnMap): { created: number; skipped: number; duplicates: number; errors: string[] } {
+export type ImportDefaults = { leadType?: string | null; notes?: string | null };
+
+function cleanText(value: unknown): string | null {
+  if (value == null) return null;
+  const text = String(value).trim();
+  return text || null;
+}
+
+export function commitCsv(
+  text: string,
+  mapping?: ColumnMap,
+  defaults?: ImportDefaults
+): { created: number; skipped: number; duplicates: number; errors: string[] } {
   const preview = previewCsv(text, mapping);
+  const defaultType = cleanText(defaults?.leadType);
+  const defaultNotes = cleanText(defaults?.notes);
   let created = 0;
   let duplicates = 0;
   let skipped = 0;
@@ -113,7 +127,8 @@ export function commitCsv(text: string, mapping?: ColumnMap): { created: number;
       continue;
     }
     const externalId = `csv-${phoneKey(row.phone) || randomUUID()}`;
-    const description = [row.project, row.notes].filter(Boolean).join("\n");
+    const leadType = row.project || defaultType;
+    const notes = row.notes || defaultNotes;
     const result = insertNormalizedLead({
       externalId,
       customerName: row.name,
@@ -121,8 +136,8 @@ export function commitCsv(text: string, mapping?: ColumnMap): { created: number;
       email: row.email,
       city: row.city,
       state: row.state,
-      service: row.project,
-      description: description || null,
+      service: leadType,
+      description: notes,
       source: "csv",
       createdAt: nowIso(),
     });
@@ -225,7 +240,7 @@ export function adminSaveTemplate(key: string, body: string, actorId: string) {
 export function listAllLeads(limit = 500) {
   const rows = db
     .prepare(
-      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, external_id, updated_at
+      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, external_id, service, description, updated_at
        FROM leads ORDER BY updated_at DESC LIMIT ?`
     )
     .all(Math.min(limit, 2000)) as Array<Record<string, unknown>>;
@@ -239,3 +254,33 @@ export function listAllLeads(limit = 500) {
       : "angi",
   }));
 }
+
+export function setLeadDetails(
+  leadIds: string[],
+  details: { leadType?: string | null; notes?: string | null }
+): { updated: number } {
+  const ids = [...new Set(leadIds.map((id) => String(id || "").trim()).filter(Boolean))];
+  if (!ids.length) return { updated: 0 };
+  const hasType = Object.prototype.hasOwnProperty.call(details, "leadType");
+  const hasNotes = Object.prototype.hasOwnProperty.call(details, "notes");
+  if (!hasType && !hasNotes) return { updated: 0 };
+  const leadType = cleanText(details.leadType);
+  const notes = cleanText(details.notes);
+  const ts = nowIso();
+  let updated = 0;
+  const read = db.prepare("SELECT id, service, description FROM leads WHERE id = ?");
+  const write = db.prepare("UPDATE leads SET service = ?, description = ?, updated_at = ? WHERE id = ?");
+  for (const id of ids) {
+    const row = read.get(id) as { id: string; service: string | null; description: string | null } | undefined;
+    if (!row) continue;
+    const nextType = hasType ? leadType : row.service;
+    let nextDescription = row.description;
+    if (hasNotes) {
+      nextDescription = notes;
+    }
+    write.run(nextType, nextDescription, ts, id);
+    updated += 1;
+  }
+  return { updated };
+}
+

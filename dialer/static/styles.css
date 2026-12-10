@@ -819,3 +819,11 @@ input:focus { border-color: var(--gold); }
 .fu-chip:hover, .fu-chip:focus { border-color: var(--gold); outline: 0; }
 .fu-chip.on { background: var(--gold); color: #1a1406; border-color: var(--gold); }
 .fu-picked { color: var(--muted); font-size: 13px; margin-left: 4px; }
+
+.script-link {
+  text-decoration: none;
+  color: var(--gold);
+  border-color: #5a4a16;
+  cursor: pointer;
+}
+.script-link:hover { background: #2a2410; }

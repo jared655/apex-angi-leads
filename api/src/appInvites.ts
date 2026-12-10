@@ -76,8 +76,23 @@ export function saveAppDistributionConfig(input: {
   if (input.testflightUrl !== undefined) setSetting("testflight_url", input.testflightUrl.trim());
 }
 
-function renderInvite(name: string, link: string, code: string): string {
+export type InviteLinkKind = "android" | "testflight" | "web_dialer";
+
+/** iPhone link: the saved TestFlight link if there is one, otherwise the web dialer, which runs in Safari. */
+export function iphoneInviteLink(): { link: string; kind: InviteLinkKind } {
+  const tf = testFlightUrl();
+  if (tf) return { link: tf, kind: "testflight" };
+  return { link: `${publicAppBase()}/dialer`, kind: "web_dialer" };
+}
+
+const WEB_DIALER_IPHONE_BODY =
+  "Hi {name}, here's the APEX dialer for your iPhone: {link} Open it in Safari and sign in with your Apex login. To keep it like an app, tap Share, then Add to Home Screen.";
+
+function renderInvite(name: string, link: string, code: string, kind: InviteLinkKind = "android"): string {
   const dialer = `${publicAppBase()}/dialer`;
+  if (kind === "web_dialer") {
+    return WEB_DIALER_IPHONE_BODY.replaceAll("{name}", name.trim() || "there").replaceAll("{link}", link);
+  }
   return getTemplate("app_invite")
     .replaceAll("{name}", name.trim() || "there")
     .replaceAll("{link}", link)
@@ -113,7 +128,7 @@ export async function createAppInvite(input: {
   name: string;
   phone: string;
   phoneType: string;
-}): Promise<{ ok: true; invite: AppInviteRow; link: string } | { ok: false; error: string; status: number }> {
+}): Promise<{ ok: true; invite: AppInviteRow; link: string; linkKind: InviteLinkKind } | { ok: false; error: string; status: number }> {
   const name = input.name.trim();
   if (name.length < 2) return { ok: false, error: "Enter the employee's name", status: 400 };
   const phoneType = input.phoneType === "iphone" ? "iphone" : input.phoneType === "android" ? "android" : "";
@@ -128,14 +143,10 @@ export async function createAppInvite(input: {
 
   const token = freshToken();
   const code = currentInviteCode();
-  const link =
-    phoneType === "android"
-      ? `${publicAppBase()}/download/android?t=${token.raw}`
-      : testFlightUrl();
-  if (phoneType === "iphone" && !link) {
-    return { ok: false, error: "Set the TestFlight link before inviting an iPhone.", status: 400 };
-  }
-  const message = renderInvite(name, link, code);
+  const iphone = iphoneInviteLink();
+  const link = phoneType === "android" ? `${publicAppBase()}/download/android?t=${token.raw}` : iphone.link;
+  const kind: InviteLinkKind = phoneType === "android" ? "android" : iphone.kind;
+  const message = renderInvite(name, link, code, kind);
   const delivery = await deliver(input.adminId, phone, message);
   markInviteSent(input.adminId);
   const id = randomUUID();
@@ -146,13 +157,13 @@ export async function createAppInvite(input: {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(id, name, phone, phoneType, token.hash, delivery.status, delivery.detail, link, message, input.adminId, ts, ts, token.expiresAt);
   const invite = db.prepare("SELECT * FROM app_invites WHERE id = ?").get(id) as AppInviteRow;
-  return { ok: true, invite, link };
+  return { ok: true, invite, link, linkKind: kind };
 }
 
 export async function resendAppInvite(
   id: string,
   adminId: string
-): Promise<{ ok: true; invite: AppInviteRow; link: string } | { ok: false; error: string; status: number }> {
+): Promise<{ ok: true; invite: AppInviteRow; link: string; linkKind: InviteLinkKind } | { ok: false; error: string; status: number }> {
   const existing = db.prepare("SELECT * FROM app_invites WHERE id = ?").get(id) as AppInviteRow | undefined;
   if (!existing) return { ok: false, error: "Invite not found", status: 404 };
   if (appInviteLimited(adminId)) {
@@ -160,14 +171,13 @@ export async function resendAppInvite(
   }
   const token = freshToken();
   const code = currentInviteCode();
+  const iphone = iphoneInviteLink();
   const link =
     existing.phone_type === "android"
       ? `${publicAppBase()}/download/android?t=${token.raw}`
-      : testFlightUrl();
-  if (existing.phone_type === "iphone" && !link) {
-    return { ok: false, error: "Set the TestFlight link before resending.", status: 400 };
-  }
-  const message = renderInvite(existing.name, link, code);
+      : iphone.link;
+  const kind: InviteLinkKind = existing.phone_type === "android" ? "android" : iphone.kind;
+  const message = renderInvite(existing.name, link, code, kind);
   const delivery = await deliver(adminId, existing.phone, message);
   markInviteSent(adminId);
   const ts = nowIso();
@@ -175,7 +185,7 @@ export async function resendAppInvite(
     `UPDATE app_invites SET token_hash = ?, status = ?, detail = ?, link = ?, message = ?, sent_at = ?, expires_at = ? WHERE id = ?`
   ).run(token.hash, delivery.status, delivery.detail, link, message, ts, token.expiresAt, id);
   const invite = db.prepare("SELECT * FROM app_invites WHERE id = ?").get(id) as AppInviteRow;
-  return { ok: true, invite, link };
+  return { ok: true, invite, link, linkKind: kind };
 }
 
 export function listAppInvites(): AppInviteRow[] {

@@ -97,6 +97,24 @@ try {
   const again = await resendAppInvite(iphone.ok ? iphone.invite.id : "", "user_jared");
   assert(!again.ok && again.status === 429, "resend shares the limit");
 
+  // No TestFlight link saved: iPhone invites fall back to the web dialer link instead of failing.
+  resetAppInviteRateLimits();
+  delete process.env.APP_INVITE_RATE_MAX;
+  const savedTf = process.env.TESTFLIGHT_URL;
+  delete process.env.TESTFLIGHT_URL;
+  db.prepare("DELETE FROM settings WHERE key = 'testflight_url'").run();
+  const iosWeb = await createAppInvite({ adminId: "user_jared", name: "Reuben", phone: "2134147319", phoneType: "iphone" });
+  assert(iosWeb.ok, "iphone invite works without TestFlight");
+  if (!iosWeb.ok) process.exit(1);
+  assert(iosWeb.link === "http://127.0.0.1:43121/dialer", "iphone falls back to web dialer");
+  assert(iosWeb.linkKind === "web_dialer", "iphone fallback kind");
+  assert(iosWeb.invite.message?.includes("http://127.0.0.1:43121/dialer"), "fallback text has dialer link");
+  assert(!iosWeb.invite.message?.includes("invite code"), "fallback text does not ask for an app invite code");
+  const iosResend = await resendAppInvite(iosWeb.invite.id, "user_jared");
+  assert(iosResend.ok && iosResend.linkKind === "web_dialer", "iphone resend falls back to web dialer");
+  process.env.TESTFLIGHT_URL = savedTf;
+  assert(calls === 1, "fallback tests stay mocked");
+
   console.log("OK: app invites stay mocked unless a test key is set");
 } finally {
   for (const [name, value] of Object.entries(saved)) {

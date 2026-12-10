@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APEX Drafting – Permit-Denied Call Script</title>
+<style>
+:root{
+  --navy:#0B1C2C; --navy2:#12293f; --navy3:#1b3856; --gold:#C6A15B; --gold2:#e0c07f; --cream:#F3EEE4;
+  --muted:#9fb0c2; --red:#d9786a; --line:rgba(243,238,228,.14);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--navy);color:var(--cream);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;cursor:pointer}
+header{display:flex;align-items:center;gap:18px;padding:10px 20px;border-bottom:1px solid var(--line);background:#09151f;flex-wrap:wrap}
+.brand{font-weight:800;letter-spacing:.18em;color:var(--gold);font-size:18px;white-space:nowrap}
+.brand small{display:block;letter-spacing:.12em;font-weight:500;color:var(--muted);font-size:11px}
+.fields{display:flex;gap:10px;flex:1;flex-wrap:wrap}
+.fields label{font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;display:flex;flex-direction:column;gap:3px}
+.fields input{background:var(--navy2);border:1px solid var(--line);color:var(--cream);border-radius:8px;padding:7px 10px;font-size:16px;width:170px}
+.fields input:focus{outline:2px solid var(--gold)}
+.hbtns{display:flex;gap:8px}
+.ghost{background:transparent;color:var(--cream);border:1px solid var(--line);border-radius:10px;padding:9px 16px;font-size:15px}
+.ghost:hover{border-color:var(--gold);color:var(--gold2)}
+.ghost:disabled{opacity:.35;cursor:default}
+.ghost:disabled:hover{border-color:var(--line);color:var(--cream)}
+/* progress */
+.progress{padding:10px 20px 8px;border-bottom:1px solid var(--line);background:var(--navy)}
+.phases{display:flex;gap:8px}
+.phase{flex:1;text-align:center;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding-bottom:6px;border-bottom:4px solid var(--navy3);transition:.2s}
+.phase.done{border-color:var(--gold);color:var(--gold2)}
+.phase.now{border-color:var(--gold2);color:var(--cream);font-weight:700}
+.meta{display:flex;justify-content:space-between;margin-top:6px;font-size:13px;color:var(--muted)}
+.tag{background:rgba(198,161,91,.18);color:var(--gold2);border:1px solid rgba(198,161,91,.4);border-radius:999px;padding:1px 10px;margin-left:8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+/* body */
+.wrap{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:0}
+main{display:flex;flex-direction:column;min-height:0;padding:14px 24px 10px}
+.card{flex:1;min-height:200px;overflow:auto;background:linear-gradient(180deg,var(--navy2),#0f2236);border:1px solid var(--line);border-radius:18px;padding:22px 30px;position:relative}
+.card::before{content:"";position:absolute;left:0;top:18px;bottom:18px;width:5px;border-radius:0 4px 4px 0;background:var(--gold)}
+.title{font-size:14px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin:0 0 12px;font-weight:700}
+.say{font-size:clamp(24px,2.3vw,36px);line-height:1.28;margin:0 0 .4em;font-weight:500}
+.pause{display:inline-block;font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold2);border:1px dashed rgba(198,161,91,.55);border-radius:999px;padding:3px 14px;margin:2px 0 12px}
+.var{color:var(--gold2);border-bottom:2px solid rgba(198,161,91,.55)}
+.var.empty{color:#ffb4a6;border-color:#ffb4a6}
+.note{margin-top:14px;font-size:18px;line-height:1.4;color:var(--muted);border-left:3px solid var(--navy3);padding:2px 0 2px 14px}
+.note b{color:var(--cream)}
+.why{margin-top:12px;font-size:15px;line-height:1.4;color:#c9d6e3;background:rgba(198,161,91,.08);border:1px solid rgba(198,161,91,.25);border-radius:10px;padding:8px 14px;display:none}
+body.coach .why{display:block}
+.check{list-style:none;padding:0;margin:8px 0 0}
+.check li{display:flex;gap:14px;align-items:flex-start;font-size:clamp(20px,1.9vw,27px);line-height:1.3;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.check input{width:26px;height:26px;margin-top:3px;accent-color:#C6A15B;flex:none}
+.check li.on span{opacity:.45;text-decoration:line-through}
+.badge{display:inline-block;background:var(--gold);color:var(--navy);font-weight:800;border-radius:10px;padding:8px 16px;font-size:20px;margin:6px 0 16px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:12px}
+.btns.many{grid-template-columns:repeat(5,1fr)}
+.btns.many .opt{font-size:clamp(15px,1.25vw,19px);min-height:54px;padding:8px 8px 8px 38px;border-radius:12px}
+.btns.many .opt .k{left:8px;width:22px;height:22px;font-size:12px}
+.opt{position:relative;text-align:left;border-radius:14px;border:2px solid var(--navy3);background:var(--navy2);color:var(--cream);padding:14px 16px 14px 46px;font-size:clamp(18px,1.6vw,23px);font-weight:600;min-height:58px;transition:.12s}
+.opt:hover,.opt:focus-visible{transform:translateY(-1px);border-color:var(--gold2);outline:none}
+.opt .k{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:7px;background:rgba(243,238,228,.12);font-size:14px;display:grid;place-items:center;color:var(--muted)}
+.opt.go{background:var(--gold);color:var(--navy);border-color:var(--gold)}
+.opt.go .k{background:rgba(11,28,44,.18);color:var(--navy)}
+.opt.go:hover{background:var(--gold2)}
+.opt.stop{border-color:rgba(217,120,106,.55)}
+.opt.stop:hover{border-color:var(--red)}
+.nav{display:flex;gap:10px;margin-top:12px;align-items:center}
+.nav .sp{flex:1}
+.kbd{font-size:13px;color:var(--muted)}
+aside{border-left:1px solid var(--line);padding:18px 18px 14px;display:flex;flex-direction:column;gap:14px;min-height:0;overflow:auto;background:#09151f}
+aside h3{margin:0 0 8px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold)}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{background:var(--navy2);border:1px solid var(--line);color:var(--cream);border-radius:999px;padding:7px 12px;font-size:15px}
+.chip:hover{border-color:var(--gold2);color:var(--gold2)}
+.chip.red:hover{border-color:var(--red);color:var(--red)}
+textarea{width:100%;flex:1;min-height:150px;background:var(--navy2);color:var(--cream);border:1px solid var(--line);border-radius:10px;padding:10px;font:16px/1.4 inherit;resize:none}
+textarea:focus{outline:2px solid var(--gold)}
+.notebox{display:flex;flex-direction:column;flex:1;min-height:180px}
+.row{display:flex;gap:8px;margin-top:8px}
+.row .ghost{padding:7px 12px;font-size:14px}
+.tog{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
+.tog input{accent-color:#C6A15B;width:18px;height:18px}
+@media (max-width:980px){.wrap{grid-template-columns:1fr}aside{display:none}}
+.dialer-link{display:inline-flex;align-items:center;text-decoration:none;color:inherit;border:1px solid #C6A15B;color:#C6A15B}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">APEX DRAFTING<small>PERMIT-DENIED CALL SCRIPT</small></div>
+  <div class="fields">
+    <label>Their first name<input id="f-first" placeholder="e.g. Maria" autocomplete="off"></label>
+    <label>Your name<input id="f-rep" placeholder="e.g. Jared" autocomplete="off"></label>
+    <label>Your callback number<input id="f-phone" placeholder="e.g. (555) 555-5555" autocomplete="off"></label>
+  </div>
+  <div class="hbtns">
+    <a class="ghost dialer-link" id="b-dialer" href="/dialer" target="_blank" rel="noopener">Open dialer</a>
+    <button class="ghost" id="b-back">&larr; Back</button>
+    <button class="ghost" id="b-restart">&#8635; Restart</button>
+  </div>
+</header>
+<div class="progress">
+  <div class="phases" id="phases"></div>
+  <div class="meta"><span id="meta-l"></span><span id="meta-r"></span></div>
+</div>
+<div class="wrap">
+  <main>
+    <div class="card" id="card"></div>
+    <div class="btns" id="btns"></div>
+    <div class="nav"><span class="kbd">Keys: 1&ndash;9, 0 pick a button &nbsp;&middot;&nbsp; &larr; back</span><span class="sp"></span></div>
+  </main>
+  <aside>
+    <div>
+      <h3>Jump to (if they say it)</h3>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="notebox">
+      <h3>Call notes</h3>
+      <textarea id="notes" placeholder="Address, project, what the building department said, best contact, callback time&hellip;"></textarea>
+      <div class="row"><button class="ghost" id="b-copy">Copy notes</button><button class="ghost" id="b-clear">Clear notes</button></div>
+    </div>
+    <label class="tog"><input type="checkbox" id="t-coach"> Show &ldquo;why this works&rdquo; tips</label>
+  </aside>
+</div>
+
+<script>
+(function(){
+"use strict";
+var PH=["Open","Discover","Offer","Next step","Wrap-up"];
+var P="[pause]";
+
+/* kinds: go = gold (moves toward a quote), stop = exits, default = neutral */
+var N={
+ready:{ph:-1,title:"Before you dial",
+ say:["Tap the button that matches what happens.","Someone picks up: start the opener.","Voicemail: read the voicemail line."],
+ note:"Fill in their first name, your name and your callback number at the top. Anything left blank shows in red so you catch it before you say it.",
+ btns:[["Someone answered","open","go"],["Voicemail","vm"]]},
+
+open:{ph:0,title:"Opener (approved wording)",
+ say:["Hi {first}, this is {rep} with APEX Drafting.",
+      "We received your information from the building department regarding your recent permit.",
+      "We specialize in permit-ready drafting and design, and we'd be glad to help you move your project forward.",
+      "Do you currently have someone handling your plans, or would you like us to put together a quote for you?",P],
+ note:"Say it at an easy pace, then <b>stop talking</b>. Tap what they say.",
+ why:"Gives a clear reason for the call right away and asks a question about their plans, not about whether they have time. Gong Labs found a stated reason went with higher success and &ldquo;Did I catch you at a bad time?&rdquo; did worst.",
+ btns:[["Wants a quote / interested","disc1","go"],["Already has someone","has_someone"],["I'm busy","busy"],["Who are you?","who"],["What does it cost?","price"],["Send me info","send_info"],["Call me later","callback"],["Not interested","not_interested","stop"],["Voicemail","vm"],["Wrong person / number","wrong"]]},
+
+disc1:{ph:1,title:"Confirm the situation",
+ say:["Great, thanks {first}.","Quick question so I point you the right way.","Did the building department say your permit needs drawings or plans?",P],
+ note:"Confirm. Don't assume the reason for the denial.",
+ why:"Short discovery: one focused situation question. SPIN research (Rackham/Huthwaite) found successful sellers ask fewer, more focused situation questions.",
+ btns:[["Yes, it needs drawings","disc2","go"],["Something else","other_reason"],["Not sure","help_read"],["Says they already have drawings","has_someone"],["Not interested","not_interested","stop"]]},
+
+disc2:{ph:1,title:"The project",
+ say:["Got it.","What kind of project is it?",P],
+ note:"Let them talk. Jot the project type in your notes.",
+ btns:[["They told me the project","disc3","go"],["Short or guarded answers","pitch"],["Not interested","not_interested","stop"]]},
+
+disc3:{ph:1,title:"Where it stands",
+ say:["Thanks, that helps.","Where does it stand right now?","Did the building department give you a list of what's missing?",P],
+ btns:[["Yes, they have the list","disc4","go"],["No list / not sure","help_read"],["Someone else is handling it","has_someone"],["Not interested","not_interested","stop"]]},
+
+disc4:{ph:1,title:"What it's costing them",
+ say:["Understood.","Is the project on hold until the permit gets approved?",P],
+ why:"An implication question: it lets them say out loud what the delay is doing to them, instead of you telling them.",
+ btns:[["Yes, it's waiting","need","go"],["No rush","pitch"],["Not interested","not_interested","stop"]]},
+
+need:{ph:1,title:"Reflect it back",
+ say:["That makes sense.","It sounds like the drawings are what's holding things up.",P,"If we took the drawings off your plate, would that help?",P],
+ why:"A label (&ldquo;It sounds like&hellip;&rdquo;) then silence, from Chris Voss. Then a need-payoff question so they say the benefit themselves.",
+ btns:[["Yes, that'd help","pitch","go"],["Maybe / not sure","pitch"],["No","not_interested","stop"]]},
+
+pitch:{ph:2,title:"Offer and ask",
+ say:["Here's what we do.","APEX Drafting specializes in permit-ready drafting and design.","We can put together a quote based on what the building department asked for.","Would you be against me getting a few details to put that quote together?",P],
+ note:"<b>&ldquo;No&rdquo; here means yes.</b> They're not against it. Treat &ldquo;sure&rdquo; and &ldquo;go ahead&rdquo; the same.",
+ why:"A no-oriented ask (&ldquo;Would you be against&hellip;&rdquo;) makes the safe answer one that moves forward. Voss's approach, used for the ask, not the opener.",
+ btns:[["Okay, go ahead","collect","go"],["Send me info first","send_info"],["What does it cost?","price"],["Needs to talk to someone","callback"],["Not interested","not_interested","stop"]]},
+
+collect:{ph:3,title:"Next step: get details for the quote",
+ say:["Great. I just need a few details for the quote."],
+ checklist:["What's the address of the project?","What are you building or changing?","What did the building department say is needed? Drawings, plans, anything else?","Do you have their notice or letter handy?","Best phone number for the quote?","Best email? Or would you rather get it by text?","Best time to follow up?"],
+ note:"Type answers into Call notes on the right. Don't promise a price or a delivery time.",
+ btns:[["Got the details","close_quote","go"],["Doesn't want to share yet","send_info"],["Wants to think about it","callback"],["Not interested","not_interested","stop"]]},
+
+close_quote:{ph:4,title:"Close: quote requested",end:"Quote requested",
+ say:["Perfect, thanks {first}.","We'll put your quote together from what you told me and send it your way.","If anything changes, you can reach me at {phone}.","Thanks again. Have a good one."],
+ note:"Don't give a delivery date unless APEX has told you one. Copy your notes and log the lead.",
+ btns:[["Next call","ready","go"]]},
+
+has_someone:{ph:null,tag:"Objection: already has someone",title:"Already has someone",
+ say:["That's good to hear, {first}.",P,"How's it going so far?","Are the drawings done, or still in progress?",P],
+ why:"Ask a question before you answer. Gong's analysis of 67,149 sales calls (as reported by others) found top reps pause and ask rather than launch into a pitch.",
+ btns:[["All set / going fine","covered"],["Slow, stuck or unhappy","stuck","go"],["Not sure how it's going","stuck"],["Not interested","not_interested","stop"]]},
+
+stuck:{ph:2,title:"A second option",
+ say:["It sounds like it's taking longer than you'd like.",P,"Would you be against us putting together a quote, so you have another option?",P],
+ note:"&ldquo;No&rdquo; means they're fine with it.",
+ btns:[["Okay, go ahead","collect","go"],["Send me info","send_info"],["No, we're good","covered"]]},
+
+covered:{ph:4,title:"Soft close: it's covered",
+ say:["Sounds like you're in good shape.","If anything changes with the drawings, APEX Drafting is here.","Would it be okay if I send a short note with our info, just in case?",P],
+ btns:[["Sure, send it","send_info","go"],["No thanks","end_ok"]]},
+
+busy:{ph:null,tag:"Objection: busy",title:"Busy",
+ say:["Understood, {first}. I'll be quick.","This is about the drawings your permit needs.","Can I take 30 seconds, and then you decide if it's worth continuing?",P],
+ note:"Keep to the 30 seconds. If they say no or sound rushed, go to Call me later.",
+ why:"Gong Labs (2024): the permission opener, which owns the interruption and asks for a short fixed time, scored about 11% vs about 2% for &ldquo;bad time?&rdquo;.",
+ btns:[["Okay, 30 seconds","disc1","go"],["Really can't talk","callback"],["Text or email me","send_info"],["Not interested","not_interested","stop"]]},
+
+callback:{ph:null,tag:"Call back later",title:"Call back later",
+ say:["No problem.","What day and time is best to reach you?",P,"And is this the best number?",P],
+ btns:[["Gave a time","end_callback","go"],["No set time","callback2"],["Not interested","not_interested","stop"]]},
+
+callback2:{ph:null,tag:"Call back later",title:"No set time",
+ say:["That's fine.","Would you be against me trying you again later this week?",P],
+ note:"&ldquo;No&rdquo; means they're fine with it.",
+ btns:[["Fine, call again","end_callback_open","go"],["Rather you didn't","soft_close"]]},
+
+end_callback:{ph:4,title:"Wrap-up: callback set",end:"Call back later (time set)",
+ say:["Perfect. I'll call you then.","Thanks, {first}. Have a good one."],
+ note:"Write the day, time and number in Call notes and log it in the dialer.",
+ btns:[["Next call","ready","go"]]},
+end_callback_open:{ph:4,title:"Wrap-up: callback, no set time",end:"Call back later (no set time)",
+ say:["Thanks, {first}. Talk soon.","Have a good one."],
+ btns:[["Next call","ready","go"]]},
+
+send_info:{ph:3,title:"Send info",
+ say:["Happy to.","I'll send a short note about who we are and how to get a quote.","What's the best way to send it, text or email?",P,"And what's the number or email?",P],
+ note:"Only send material APEX has approved. Don't promise pricing or attachments you don't have.",
+ btns:[["Gave contact info","send_confirm","go"],["Doesn't want anything","not_interested","stop"]]},
+
+send_confirm:{ph:3,title:"Confirm and ask to follow up",
+ say:["Got it. Look for a message from APEX Drafting.","Would you be against me checking back after you've had a chance to look?",P],
+ note:"&ldquo;No&rdquo; means a follow-up is fine.",
+ btns:[["Fine, follow up","end_info","go"],["Actually, send the quote","collect"],["Rather you didn't","end_info_nofollow"]]},
+end_info:{ph:4,title:"Wrap-up: info requested",end:"Info requested, follow up OK",
+ say:["Great. Thanks, {first}.","Have a good one."],
+ note:"Write the number or email in Call notes. Send the message, then log it.",
+ btns:[["Next call","ready","go"]]},
+end_info_nofollow:{ph:4,title:"Wrap-up: info requested, no follow-up",end:"Info requested, no follow-up",
+ say:["No problem. Thanks, {first}.","Take care."],
+ btns:[["Next call","ready","go"]]},
+
+price:{ph:null,tag:"Objection: price",title:"What does it cost?",
+ say:["Fair question.","The cost depends on the project and on what the building department is asking for.","I don't want to guess and give you a wrong number.","I can get a few details and put together a quote for your project.",P,"Aside from the price, is there anything else you'd want to know first?",P],
+ note:"<b>Never state a price, range, or discount on this script.</b> Only a quote does that.",
+ why:"Acknowledge, then isolate: &ldquo;Aside from X, is anything else holding you back?&rdquo; (common objection-handling step in the sources). Avoid &ldquo;why?&rdquo;, which puts people on the defensive.",
+ btns:[["Okay, get the quote","collect","go"],["Wants a number now","price2"],["Just comparing options","collect"],["Not interested","not_interested","stop"]]},
+
+price2:{ph:null,tag:"Objection: price",title:"Pressing for a number",
+ say:["I hear you. A number without the details wouldn't be fair to you.",P,"The quote will be specific to your project. You can look it over and decide from there.","Can I grab a few details?",P],
+ note:"Say this once. If they push again, offer to send info.",
+ btns:[["Okay","collect","go"],["Still wants a number now","send_info"],["No thanks","soft_close","stop"]]},
+
+who:{ph:null,tag:"Objection: who are you",title:"Who are you?",
+ say:["Fair question.","I'm {rep} with APEX Drafting. We're a private drafting company.","We specialize in permit-ready drafting and design.","We received your information from the building department regarding your recent permit.","I'm calling to see if we can help with the drawings.",P],
+ note:"Say plainly that you're a private company, <b>not</b> the building department.",
+ why:"Be upfront and identify yourself clearly. Owning that this is a cold call is the core of the permission-based opener Gong Labs tested.",
+ btns:[["Okay, go on","disc1","go"],["How'd you get my number?","who2"],["Sounds suspicious","who2"],["Not interested","not_interested","stop"],["Take me off your list","dnc","stop"]]},
+
+who2:{ph:null,tag:"Objection: who are you",title:"Where did you get my info?",
+ say:["That's reasonable to ask.","Your information came to us from the building department about your recent permit.","I know this was out of the blue.","If you'd rather not hear from us, I'll take you off our list right now.",P],
+ btns:[["Okay, continue","disc1","go"],["Send me something I can check","send_info"],["Take me off","dnc","stop"]]},
+
+not_interested:{ph:null,tag:"Objection: not interested",title:"Not interested",
+ say:["Understood, {first}.","It sounds like the timing isn't right, or you've got it covered.",P,"Just so I know, are the drawings handled, or is it just not something you want to deal with right now?",P],
+ note:"<b>Ask once.</b> If it's still no, thank them and go. If they say stop calling, go to Remove me.",
+ why:"Label what you heard, pause, then one calibrated question. After that, respect the no.",
+ btns:[["Drawings are handled","covered"],["Not right now","callback"],["Just no","soft_close","stop"],["Unsure, send a note","send_info"],["Stop calling / remove me","dnc","stop"]]},
+
+soft_close:{ph:4,title:"Wrap-up: polite exit",end:"Not interested",
+ say:["No problem, {first}. Thanks for your time.","If the building department still needs drawings down the road, APEX Drafting is here to help.","Take care."],
+ btns:[["Next call","ready","go"]]},
+end_ok:{ph:4,title:"Wrap-up: covered",end:"Already covered, no follow-up",
+ say:["Sounds good, {first}. Thanks for your time.","Take care."],
+ btns:[["Next call","ready","go"]]},
+dnc:{ph:4,title:"Wrap-up: remove from list",end:"Do not call",
+ say:["Understood. I'll make sure we don't call you again.","Sorry for the interruption, {first}. Take care."],
+ note:"Mark this lead Do Not Call in the dialer or CRM before the next dial.",
+ btns:[["Next call","ready","go"]]},
+
+other_reason:{ph:1,title:"A different reason",
+ say:["Okay, thanks for telling me.","What did they say it needs?",P],
+ btns:[["It does need drawings or plans","disc2","go"],["Something else (fees, inspection, etc.)","end_notfit"],["Doesn't know","help_read"]]},
+end_notfit:{ph:4,title:"Wrap-up: not a fit",end:"Not a fit (not a drawings issue)",
+ say:["Thanks for explaining.","Our focus is permit-ready drafting and design, so I won't take more of your time.","If drawings or plans come up, APEX Drafting is here. Take care."],
+ btns:[["Next call","ready","go"]]},
+
+help_read:{ph:1,title:"Help them check",
+ say:["No problem.","Do you have the notice or letter from the building department nearby?",P,"Can you see if it mentions plans or drawings?",P],
+ btns:[["Yes, it mentions drawings","disc2","go"],["Mentions something else","other_reason"],["Doesn't have it handy","callback"],["Doesn't want to look","send_info"]]},
+
+wrong:{ph:null,tag:"Wrong person / number",title:"Wrong person or number",
+ say:["Sorry about that. Am I speaking with {first}?",P],
+ btns:[["Yes, that's me","open","go"],["Wrong number","end_wrong"],["Not the permit holder","wrong2"]]},
+wrong2:{ph:null,tag:"Wrong person / number",title:"Who handles it?",
+ say:["Understood. Who handles the permit for the project?",P,"Is there a good time to reach them, or a number?",P],
+ btns:[["They're available now","open","go"],["Gave another time or number","end_callback"],["Won't share","soft_close"]]},
+end_wrong:{ph:4,title:"Wrap-up: wrong number",end:"Wrong number",
+ say:["My apologies for the interruption.","Have a good day."],
+ btns:[["Next call","ready","go"]]},
+
+vm:{ph:0,title:"Voicemail (about 20 seconds)",
+ say:["Hi {first}, this is {rep} with APEX Drafting.",
+      "We received your information from the building department regarding your recent permit.",
+      "We specialize in permit-ready drafting and design, and we'd be glad to help you move your project forward.",
+      "My number is {phone}.",
+      "Again, {rep}, APEX Drafting, {phone}."],
+ note:"Say the number slowly, both times. No prices, no long pitch. Keep it under 30 seconds.",
+ why:"Voicemail research (Gong Labs, 2024): keep it short, lead with context, don't pitch, and give contact info; they found one or two voicemails helped and three or more did not.",
+ btns:[["Left the voicemail","end_vm","go"],["No voicemail box / full","end_vm2"],["Hung up","end_vm2"]]},
+end_vm:{ph:4,title:"Wrap-up: voicemail left",end:"Voicemail left (didn't answer)",
+ say:["Done. Log it as a no-answer and move to the next lead."],
+ btns:[["Next call","ready","go"]]},
+end_vm2:{ph:4,title:"Wrap-up: no voicemail left",end:"No answer, no voicemail left",
+ say:["Log it as a no-answer and move to the next lead."],
+ btns:[["Next call","ready","go"]]}
+};
+
+var CHIPS=[["Who are you?","who"],["Price","price"],["Busy","busy"],["Send info","send_info"],["Has someone","has_someone"],["Not interested","not_interested"],["Call back later","callback"],["Voicemail","vm"],["Wrong number","wrong"],["Remove me","dnc","red"]];
+
+var $=function(i){return document.getElementById(i)};
+var hist=["ready"], checks={};
+var store={get:function(k){try{return localStorage.getItem(k)||""}catch(e){return ""}},set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function fill(s){ // s may contain trusted HTML entities/tags; only variable values are escaped
+  var vals={first:$("f-first").value.trim(),rep:$("f-rep").value.trim(),phone:$("f-phone").value.trim()};
+  var ph={first:"[their name]",rep:"[your name]",phone:"[your number]"};
+  return s.replace(/\{(first|rep|phone)\}/g,function(m,k){
+    return vals[k]?'<span class="var">'+esc(vals[k])+'</span>':'<span class="var empty">'+ph[k]+'</span>';
+  });
+}
+function curPhase(){
+  var p=-1;
+  for(var i=0;i<hist.length;i++){var v=N[hist[i]].ph;if(typeof v==="number")p=v;}
+  return p;
+}
+function render(){
+  var id=hist[hist.length-1], n=N[id];
+  // phases
+  var cp=curPhase(), h="";
+  PH.forEach(function(name,i){h+='<div class="phase '+(i<cp?"done":i===cp?"now":"")+'">'+name+'</div>'});
+  $("phases").innerHTML=h;
+  $("meta-l").innerHTML=(n.end?"Call complete":(cp<0?"Ready":"Step "+hist.length))+(n.tag?'<span class="tag">'+n.tag+'</span>':"");
+  $("meta-r").textContent=cp<0?"":"Phase "+(cp+1)+" of "+PH.length+": "+PH[cp];
+  // card
+  var c='<p class="title">'+n.title+'</p>';
+  if(n.end){c+='<div class="badge">Log outcome: '+esc(n.end)+'</div>';}
+  (n.say||[]).forEach(function(l){
+    c+= l===P ? '<div class="pause">pause &middot; let them answer</div><br>' : '<p class="say">'+fill(l)+'</p>';
+  });
+  if(n.checklist){
+    c+='<ul class="check">';
+    n.checklist.forEach(function(q,i){var k=id+i,on=checks[k];
+      c+='<li data-k="'+k+'" class="'+(on?"on":"")+'"><input type="checkbox" '+(on?"checked":"")+' tabindex="-1"><span>'+esc(q)+'</span></li>';});
+    c+='</ul>';
+  }
+  if(n.note)c+='<div class="note">'+n.note+'</div>';
+  if(n.why)c+='<div class="why"><b>Why:</b> '+n.why+'</div>';
+  $("card").innerHTML=c; $("card").scrollTop=0;
+  [].forEach.call($("card").querySelectorAll(".check li"),function(li){
+    li.addEventListener("click",function(){var k=li.getAttribute("data-k");checks[k]=!checks[k];render();});
+  });
+  // buttons
+  var b="";
+  n.btns.forEach(function(x,i){
+    var key=i<9?String(i+1):(i===9?"0":"");
+    b+='<button class="opt '+(x[2]||"")+'" data-to="'+x[1]+'"><span class="k">'+key+'</span>'+x[0]+'</button>';
+  });
+  $("btns").innerHTML=b; $("btns").className="btns"+(n.btns.length>6?" many":"");
+  [].forEach.call($("btns").querySelectorAll(".opt"),function(el){el.addEventListener("click",function(){go(el.getAttribute("data-to"))})});
+  $("b-back").disabled=hist.length<2;
+  var first=$("btns").querySelector(".opt");
+}
+function go(to){ if(!N[to])return; hist.push(to); render(); }
+function back(){ if(hist.length>1){hist.pop();render();} }
+function restart(){ hist=["ready"]; checks={}; render(); }
+
+// chips
+(function(){var h="";CHIPS.forEach(function(c){h+='<button class="chip '+(c[2]||"")+'" data-to="'+c[1]+'">'+c[0]+'</button>'});$("chips").innerHTML=h;
+ [].forEach.call($("chips").querySelectorAll(".chip"),function(el){el.addEventListener("click",function(){go(el.getAttribute("data-to"))})});})();
+
+// fields + notes persistence
+["f-first","f-rep","f-phone"].forEach(function(id){
+  var el=$(id); var saved=store.get("apex-"+id); if(id==="f-first")saved=""; // first name is per call
+  el.value=saved;
+  el.addEventListener("input",function(){ if(id!=="f-first")store.set("apex-"+id,el.value); render(); });
+});
+$("notes").value=store.get("apex-notes");
+$("notes").addEventListener("input",function(){store.set("apex-notes",$("notes").value)});
+$("b-clear").addEventListener("click",function(){ if($("notes").value&&!confirm("Clear the call notes?"))return; $("notes").value="";store.set("apex-notes",""); });
+$("b-copy").addEventListener("click",function(){
+  var t=$("notes").value, btn=$("b-copy");
+  function done(ok){btn.textContent=ok?"Copied":"Select + copy manually";setTimeout(function(){btn.textContent="Copy notes"},1500);}
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true)},function(){fb()});}else fb();
+  function fb(){$("notes").select();try{done(document.execCommand("copy"))}catch(e){done(false)}}
+});
+$("t-coach").checked=store.get("apex-coach")==="1"; document.body.classList.toggle("coach",$("t-coach").checked);
+$("t-coach").addEventListener("change",function(){document.body.classList.toggle("coach",this.checked);store.set("apex-coach",this.checked?"1":"0")});
+$("b-back").addEventListener("click",back);
+$("b-restart").addEventListener("click",restart);
+
+document.addEventListener("keydown",function(e){
+  var t=e.target&&e.target.tagName; if(t==="INPUT"&&e.target.type!=="checkbox"||t==="TEXTAREA")return;
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==="ArrowLeft"||e.key==="Backspace"){e.preventDefault();back();return;}
+  var i=-1; if(/^[1-9]$/.test(e.key))i=+e.key-1; else if(e.key==="0")i=9;
+  if(i>=0){var els=$("btns").querySelectorAll(".opt"); if(els[i])els[i].click();}
+});
+render();
+})();
+
+  (function(){
+    var a=document.getElementById("b-dialer");
+    if(!a) return;
+    a.href = location.pathname.indexOf("/static/")===0 ? "/" : "/dialer";
+  })();
+
+  (function(){
+    var KEY="apex-script-lead";
+    var appliedId=null;
+    var appliedFirst=null;
+    var userEdited=false;
+    var firstEl=document.getElementById("f-first");
+    if(!firstEl) return;
+
+    firstEl.addEventListener("input",function(){
+      userEdited=true;
+    });
+
+    function queryFirst(){
+      try{
+        var q=new URLSearchParams(location.search).get("first");
+        return q?q.trim():"";
+      }catch(e){return "";}
+    }
+
+    var bootStorage=null;
+    try{ bootStorage=localStorage.getItem(KEY); }catch(e){}
+    var queryAtOpen=queryFirst();
+
+    function readLead(){
+      var raw=null;
+      try{ raw=localStorage.getItem(KEY); }catch(e){}
+      var data=null;
+      try{ if(raw) data=JSON.parse(raw); }catch(e){}
+      var storedFirst=(data&&data.first)?String(data.first).trim():"";
+      var storedId=(data&&data.id)?String(data.id):"";
+      var storageChanged = raw!==bootStorage;
+      if(queryAtOpen && !storageChanged){
+        return {id:"q:"+queryAtOpen, first:queryAtOpen};
+      }
+      if(storedFirst) return {id:storedId||("s:"+storedFirst), first:storedFirst};
+      if(queryAtOpen) return {id:"q:"+queryAtOpen, first:queryAtOpen};
+      return {id:"", first:""};
+    }
+
+    function apply(){
+      var lead=readLead();
+      if(!lead.first) return;
+      var sameLead = appliedId!==null && lead.id===appliedId;
+      if(sameLead && userEdited) return;
+      if(sameLead && firstEl.value===lead.first) return;
+      if(!sameLead) userEdited=false;
+      firstEl.value=lead.first;
+      appliedId=lead.id;
+      appliedFirst=lead.first;
+      firstEl.dispatchEvent(new Event("input", {bubbles:true}));
+      // dispatch triggers userEdited; reset if this was automatic
+      userEdited=false;
+    }
+
+    window.addEventListener("storage", function(e){
+      if(e.key===KEY) apply();
+    });
+    setInterval(apply, 800);
+    apply();
+  })();
+
+</script>
+</body>
+</html>

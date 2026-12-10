@@ -1,10 +1,11 @@
 import { db, nowIso } from "./db.ts";
-import { ensureTemplates, APP_INVITE_BODY, FIRST_CONTACT_BODY, FOLLOW_UP_BODY, NO_ANSWER_BODY } from "./backfill.ts";
+import { ensureTemplates, APP_INVITE_BODY, FIRST_CONTACT_BODY, FOLLOW_UP_BODY, NO_ANSWER_BODY, UPLOADED_NO_ANSWER_BODY } from "./backfill.ts";
 
 const FALLBACK: Record<string, string> = {
   first_contact: FIRST_CONTACT_BODY,
   follow_up: FOLLOW_UP_BODY,
   no_answer: NO_ANSWER_BODY,
+  uploaded_no_answer: UPLOADED_NO_ANSWER_BODY,
   app_invite: APP_INVITE_BODY,
 };
 
@@ -33,7 +34,7 @@ export function listTemplates(): Array<{ key: string; body: string; updatedAt: s
 }
 
 export function updateTemplate(key: string, body: string, actorId: string): void {
-  if (!FALLBACK[key] && key !== "first_contact" && key !== "follow_up" && key !== "no_answer") {
+  if (!FALLBACK[key] && key !== "first_contact" && key !== "follow_up" && key !== "no_answer" && key !== "uploaded_no_answer") {
     throw new Error("Unknown template");
   }
   if (key === "app_invite") {

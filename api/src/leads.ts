@@ -778,6 +778,7 @@ export async function markNoAnswer(
     phone: lead.phone,
     customerName: lead.customer_name,
     firstContact,
+    uploaded: isUploadedLead(lead),
   });
   const smsEventType =
     sms.status === "sent" ? "sms_sent" : sms.status === "failed" ? "sms_failed" : "sms_skipped";

@@ -7,9 +7,6 @@ import { findUserById, repSignName } from "./auth.ts";
 import { quoUsePhoneNumberId } from "./flags.ts";
 import { renderTemplate } from "./templates.ts";
 
-const DEFAULT_NO_ANSWER_MESSAGE =
-  "Hello, This is apex drafting, we received your request through angi, When would be a good time for us to reach out?";
-
 const DEFAULT_FROM: Record<string, string> = {
   user_jared: "+14359903556",
   user_reuben: "+12134147319",
@@ -87,6 +84,11 @@ export function firstNameForText(customerName: string | null | undefined): strin
 export const FIRST_CONTACT_TEMPLATE =
   "Hi {first}, it's {rep} with APEX Drafting. I tried reaching you about your project request, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
 
+export function uploadedNoAnswerMessageBody(customerName: string | null | undefined, repName = "Jared"): string {
+  const first = firstNameForText(customerName) || "there";
+  return renderTemplate("uploaded_no_answer", { first, rep: repName || "Jared" });
+}
+
 export function firstContactMessageBody(customerName: string | null | undefined, repName = "Jared"): string {
   const first = firstNameForText(customerName) || "there";
   const override = process.env.QUO_FIRST_CONTACT_MESSAGE?.trim();
@@ -94,13 +96,6 @@ export function firstContactMessageBody(customerName: string | null | undefined,
     return override.replaceAll("{first}", first).replaceAll("{name}", first).replaceAll("{rep}", repName || "Jared");
   }
   return renderTemplate("first_contact", { first, rep: repName || "Jared" });
-}
-
-function buildMessageBody(customerName: string | null | undefined): string {
-  const template = process.env.QUO_NO_ANSWER_MESSAGE || DEFAULT_NO_ANSWER_MESSAGE;
-  if (!template.includes("{name}")) return template;
-  const first = (customerName || "").trim().split(/\s+/)[0] || "";
-  return template.replaceAll("{name}", first);
 }
 
 /**
@@ -164,6 +159,8 @@ export async function trySendNoAnswerSms(opts: {
   /** True the first time we reach out to this lead: send the named, friendlier text. */
   firstContact?: boolean;
   repName?: string;
+  /** Uploaded (admin CSV) leads get their own permit-lead text instead of the Angi text. */
+  uploaded?: boolean;
 }): Promise<SmsResult> {
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) {
@@ -190,9 +187,11 @@ export async function trySendNoAnswerSms(opts: {
   if (opts.firstContact && !named) {
     return { status: "skipped", detail: `No sign name for user ${opts.userId}; not texting` };
   }
-  const content = opts.firstContact
-    ? firstContactMessageBody(opts.customerName, named || "Jared")
-    : buildMessageBody(opts.customerName);
+  // Text B (chosen 2026-12-02) is the missed-call text for Angi Didn't Answer / voicemail sends.
+  // Uploaded leads (chosen 2026-12-04) get the permit-lead sales text instead.
+  const content = opts.uploaded
+    ? uploadedNoAnswerMessageBody(opts.customerName, named || "Jared")
+    : firstContactMessageBody(opts.customerName, named || "Jared");
   const result = await sendQuoSms({ from, to, content });
   if (result.ok) {
     return { status: "sent", detail: `SMS sent from ${from} to ${to}` };

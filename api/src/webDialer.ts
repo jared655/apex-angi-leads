@@ -92,6 +92,7 @@ const BUCKET_LABEL: Record<string, string> = {
   active: "Active",
   unclaimed: "New Leads by Angi",
   uploaded: "Uploaded Leads",
+  uploaded_no_answer: "Uploaded Didn't Answer",
   sold: "Sold",
   lost: "Lost",
 };
@@ -132,6 +133,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
 export function dialerLists(userId: string) {
   const calls = new Set(Object.keys(getCallsToday(userId).members || {}));
   const mine = listMine(userId);
+  const noAnswerAll = listNoAnswer(userId);
   const follow = mine.filter((lead) => lead.needsFollowUp && !calls.has(lead.id)).map((lead) => mapLead(lead, "follow_ups", false));
   const today = mine.filter((lead) => calls.has(lead.id)).map((lead) => mapLead(lead, "calls_today", false));
   const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false));
@@ -139,7 +141,8 @@ export function dialerLists(userId: string) {
     unclaimed: listUnclaimed(userId).map((lead) => mapLead(lead, "unclaimed", true)),
     uploaded: listUploaded(userId).map((lead) => mapLead(lead, "uploaded", true)),
     calls_today: today,
-    no_answer: listNoAnswer(userId).map((lead) => mapLead(lead, "no_answer", false)),
+    no_answer: noAnswerAll.filter((lead) => lead.inbox !== "upload").map((lead) => mapLead(lead, "no_answer", false)),
+    uploaded_no_answer: noAnswerAll.filter((lead) => lead.inbox === "upload").map((lead) => mapLead(lead, "uploaded_no_answer", false)),
     follow_ups: follow,
     active,
     sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),

@@ -1533,8 +1533,57 @@
   });
 
   // ---- rendering ----
+
+  function firstNameFrom(full) {
+    const s = String(full || "").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    if (s.indexOf(",") >= 0) {
+      const after = s.split(",")[1].trim();
+      if (after) return after.split(" ")[0];
+    }
+    return s.split(" ")[0];
+  }
+
+  function scriptLead() {
+    if (!state) return null;
+    const inCall = outboundPopPhases(state);
+    if (inCall && state.current) return state.current;
+    if (state.selectedId) {
+      const found = leadById(state.selectedId);
+      if (found) return found;
+    }
+    return state.current || null;
+  }
+
+  function publishScriptLead() {
+    try {
+      const lead = scriptLead();
+      const payload = {
+        id: lead && lead.id ? String(lead.id) : "",
+        first: firstNameFrom(lead && lead.name),
+        name: lead && lead.name ? String(lead.name) : "",
+        ts: Date.now()
+      };
+      const prevRaw = localStorage.getItem("apex-script-lead") || "";
+      let prev = null;
+      try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (_) {}
+      if (!payload.first && prev && prev.first) {
+        payload = prev;
+      } else if (!(prev && prev.id === payload.id && prev.first === payload.first)) {
+        localStorage.setItem("apex-script-lead", JSON.stringify(payload));
+      }
+      const link = document.querySelector("a.script-link");
+      if (link) {
+        const base = link.getAttribute("data-script-base") || link.getAttribute("href").split("?")[0];
+        link.setAttribute("data-script-base", base);
+        link.href = payload.first ? base + "?first=" + encodeURIComponent(payload.first) : base;
+      }
+    } catch (_) {}
+  }
+
   function render() {
     if (!state) return;
+    publishScriptLead();
     if (state.localMode !== undefined) localMode = !!state.localMode;
     // A form or date picker is open and nothing that matters changed (a routine
     // poll / SSE tick / list refresh): leave the DOM alone so the picker stays open.

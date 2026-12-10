@@ -28,6 +28,7 @@ import {
   listAllLeads,
   previewCsv,
   reassignLead,
+  setLeadDetails,
 } from "./adminApi.ts";
 import {
   androidApkUrl,
@@ -222,6 +223,20 @@ export function registerRevamp(app: Hono): void {
     return c.json({ leads: listAllLeads() });
   });
 
+  app.post("/admin/leads/details", async (c) => {
+    const user = userFrom(c);
+    const deny = adminOnly(user?.id || null);
+    if (deny) return c.json({ error: deny.error }, deny.status === 401 ? 401 : 403);
+    const body = await c.req.json().catch(() => ({}));
+    const ids = Array.isArray(body.ids) ? body.ids.map((id: unknown) => String(id)) : [];
+    if (!ids.length) return c.json({ error: "Select at least one lead" }, 400);
+    const details: { leadType?: string | null; notes?: string | null } = {};
+    if (Object.prototype.hasOwnProperty.call(body, "leadType")) details.leadType = body.leadType;
+    if (Object.prototype.hasOwnProperty.call(body, "notes")) details.notes = body.notes;
+    if (!Object.keys(details).length) return c.json({ error: "Enter a lead type or notes" }, 400);
+    return c.json(setLeadDetails(ids, details));
+  });
+
   app.post("/admin/leads/:id/reassign", async (c) => {
     const user = userFrom(c);
     const deny = adminOnly(user?.id || null);
@@ -345,7 +360,7 @@ export function registerRevamp(app: Hono): void {
       if (status === 429) return c.json({ error: result.error }, 429);
       return c.json({ error: result.error }, 403);
     }
-    return c.json({ invite: result.invite, link: result.link });
+    return c.json({ invite: result.invite, link: result.link, linkKind: result.linkKind });
   });
 
   app.post("/admin/app-invites/:id/resend", async (c) => {
@@ -360,7 +375,7 @@ export function registerRevamp(app: Hono): void {
       if (status === 429) return c.json({ error: result.error }, 429);
       return c.json({ error: result.error }, 403);
     }
-    return c.json({ invite: result.invite, link: result.link });
+    return c.json({ invite: result.invite, link: result.link, linkKind: result.linkKind });
   });
 
   app.get("/web-dialer/employee-auth", (c) => {
@@ -528,6 +543,7 @@ export function registerRevamp(app: Hono): void {
           active: "Active",
           unclaimed: "New Leads by Angi",
           uploaded: "Uploaded Leads",
+          uploaded_no_answer: "Uploaded Didn't Answer",
           sold: "Sold",
           lost: "Lost",
         };
@@ -587,7 +603,7 @@ export function registerRevamp(app: Hono): void {
     const csv = String(body.csv || "");
     if (!csv.trim()) return c.json({ error: "CSV is empty" }, 400);
     try {
-      return c.json(commitCsv(csv, body.mapping));
+      return c.json(commitCsv(csv, body.mapping, { leadType: body.leadType, notes: body.notes }));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "Import failed" }, 400);
     }

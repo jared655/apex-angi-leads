@@ -53,6 +53,7 @@
         <h1>Apex Dialer</h1>
       </div>
       <div class="pills">
+        <a class="pill script-link" href="/dialer/call-script.html" target="_blank" rel="noopener">Call script</a>
         <span class="pill" id="run-pill">Stopped</span>
         <span class="pill" id="device-pill">This PC</span>
       </div>
@@ -161,6 +162,7 @@
       <div class="list-tabs" id="list-tabs" role="tablist">
         <button class="tab" type="button" data-list="calls_today" role="tab" aria-selected="false" title="Follow Ups scheduled for today, moved here every morning at 8:30">Calls for Today <span class="tab-count" id="count-calls_today">0</span></button>
         <button class="tab on" type="button" data-list="no_answer" role="tab" aria-selected="true">Didn't Answer <span class="tab-count" id="count-no_answer">0</span></button>
+        <button class="tab" type="button" data-list="uploaded_no_answer" role="tab" aria-selected="false" title="Uploaded leads you marked Didn't Answer">Uploaded Didn't Answer <span class="tab-count" id="count-uploaded_no_answer">0</span></button>
         <button class="tab" type="button" data-list="follow_ups" role="tab" aria-selected="false">Follow Ups <span class="tab-count" id="count-follow_ups">0</span></button>
         <button class="tab" type="button" data-list="active" role="tab" aria-selected="false">Active <span class="tab-count" id="count-active">0</span></button>
         <button class="tab" type="button" data-list="sold" role="tab" aria-selected="false">Sold <span class="tab-count" id="count-sold">0</span></button>
@@ -288,6 +290,6 @@
   </div>
 
   <script src="/dialer/dial_helpers.js?v=2"></script>
-  <script src="/dialer/app.js?v=2"></script>
+  <script src="/dialer/app.js?v=3"></script>
 </body>
 </html>

@@ -66,7 +66,7 @@
       <section id="invite-employee">
         <p><a href="/dialer">Open the web dialer</a> on this computer. It uses the same login as the phone app.</p>
         <h2>Invite employee</h2>
-        <p class="muted">Texts a private download link from your Quo line. Android gets an expiring APK page. iPhone gets the TestFlight link. Nothing is listed on the App Store or Play Store.</p>
+        <p class="muted">Texts a private download link from your Quo line. Android gets an expiring APK page. iPhone gets the TestFlight link if one is saved under Build links; otherwise it gets the web dialer link (https://apex-angi-leads-api.fly.dev/dialer), which opens in Safari. Nothing is listed on the App Store or Play Store.</p>
         <label>Employee name</label>
         <input id="inv-name" placeholder="Sam Demo" />
         <label>Personal cell</label>
@@ -74,7 +74,7 @@
         <label>Phone</label>
         <select id="inv-type">
           <option value="android">Android (Samsung APK)</option>
-          <option value="iphone">iPhone (TestFlight)</option>
+          <option value="iphone">iPhone (TestFlight, or web dialer if no TestFlight link)</option>
         </select>
         <button id="inv-send" type="button">Send app link</button>
         <h3>Sent invites</h3>
@@ -87,7 +87,8 @@
         <input id="apk-url" placeholder="https://...apk" />
         <label>Android version</label>
         <input id="apk-version" placeholder="1.1.0" />
-        <label>TestFlight invite URL</label>
+        <p class="muted" id="tf-note"></p>
+        <label>TestFlight invite URL (optional)</label>
         <input id="tf-url" placeholder="https://testflight.apple.com/join/..." />
         <button id="save-dist" class="ghost" type="button">Save build links</button>
       </section>
@@ -104,8 +105,17 @@
           <button id="reassign" type="button">Reassign selected</button>
           <button id="release" class="ghost" type="button">Return selected to new leads</button>
         </div>
+        <div class="row" style="margin-bottom: 8px; align-items: end;">
+          <label style="flex: 1 1 180px;">Lead type
+            <input id="edit-lead-type" placeholder="Addition, remodel, ADU…" />
+          </label>
+          <label style="flex: 2 1 260px;">Notes
+            <textarea id="edit-notes" rows="2" placeholder="Notes for the selected leads"></textarea>
+          </label>
+          <button id="save-details" type="button">Save on selected leads</button>
+        </div>
         <table>
-          <thead><tr><th></th><th>Name</th><th>State</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
+          <thead><tr><th></th><th>Name</th><th>State</th><th>Lead type</th><th>Notes</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
           <tbody id="leads"></tbody>
         </table>
       </section>
@@ -113,6 +123,12 @@
         <h2>Upload a lead list</h2>
         <p class="muted">CSV with a name column. Map phone, email, city, state, project, and notes. New rows go to Uploaded Leads, not New Leads by Angi. Duplicates match an existing phone and stay out.</p>
         <input id="file" type="file" accept=".csv,text/csv" />
+        <label>Lead type
+          <input id="upload-lead-type" placeholder="Applied to new rows that have no project column" />
+        </label>
+        <label>Notes
+          <textarea id="upload-notes" rows="3" placeholder="Applied to new rows that have no notes column"></textarea>
+        </label>
         <div id="map"></div>
         <button id="preview" type="button">Preview</button>
         <button id="commit" class="ghost" type="button">Push new rows into Uploaded Leads</button>
@@ -126,6 +142,9 @@
     let mapping = {};
     let headers = [];
     const $ = (id) => document.getElementById(id);
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
     function authHeaders() {
       return { authorization: "Bearer " + localStorage.getItem(tokenKey), "content-type": "application/json" };
     }
@@ -229,12 +248,14 @@
       $("leads").innerHTML = rows.map((lead) => `
         <tr>
           <td><input type="checkbox" value="${lead.id}" /></td>
-          <td>${lead.customer_name}</td>
-          <td>${lead.state || ""}</td>
-          <td>${lead.stage}${lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : " · New Leads by Angi") : ""}${lead.needs_follow_up ? " · follow up" : ""}</td>
-          <td>${leadOwners[lead.claimed_by] || "—"}</td>
-          <td>${lead.follow_up_date || ""}</td>
-        </tr>`).join("") || `<tr><td colspan="6">No leads in this pipeline.</td></tr>`;
+          <td>${esc(lead.customer_name)}</td>
+          <td>${esc(lead.state || "")}</td>
+          <td>${esc(lead.service || "")}</td>
+          <td>${esc(lead.description || "")}</td>
+          <td>${esc(lead.stage)}${lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : " · New Leads by Angi") : ""}${lead.needs_follow_up ? " · follow up" : ""}</td>
+          <td>${esc(leadOwners[lead.claimed_by] || "—")}</td>
+          <td>${esc(lead.follow_up_date || "")}</td>
+        </tr>`).join("") || `<tr><td colspan="8">No leads in this pipeline.</td></tr>`;
     }
     $("show-all").onclick = () => {
       pipelineUserId = "";
@@ -260,6 +281,9 @@
       $("apk-url").value = data.androidApkUrl || "";
       $("apk-version").value = data.androidApkVersion || "";
       $("tf-url").value = data.testflightUrl || "";
+      $("tf-note").textContent = data.testflightUrl
+        ? "iPhone invites will text this TestFlight link."
+        : "No TestFlight link is saved, so iPhone invites text the web dialer link instead.";
       $("inv-log").innerHTML = data.invites.map((row) => `
         <tr>
           <td>${row.name}</td>
@@ -270,28 +294,50 @@
         </tr>`).join("") || `<tr><td colspan="5">No invites yet.</td></tr>`;
       $("inv-log").querySelectorAll("button").forEach((btn) => {
         btn.onclick = async () => {
-          await api("/admin/app-invites/" + btn.dataset.resend + "/resend", { method: "POST", body: "{}" });
-          $("msg").textContent = "Resent. Quo stays mocked in this local desk, so no real text went out.";
+          try {
+            const data = await api("/admin/app-invites/" + btn.dataset.resend + "/resend", { method: "POST", body: "{}" });
+            $("msg").textContent = inviteSummary(data, "Resent");
+          } catch (err) {
+            $("msg").textContent = "Resend failed: " + (err.message || "unknown error");
+          }
           loadInvites();
         };
       });
     }
+    function inviteSummary(data, verb) {
+      const status = data.invite ? data.invite.status : "";
+      const detail = data.invite && data.invite.detail ? data.invite.detail : "";
+      let text = status === "sent" ? verb + ": text sent." : verb + ": " + (detail || status || "not sent");
+      if (data.linkKind === "web_dialer") text += " It used the web dialer link because no TestFlight link is saved.";
+      if (data.link) text += " Link: " + data.link;
+      return text;
+    }
     $("inv-send").onclick = async () => {
-      const data = await api("/admin/app-invites", {
-        method: "POST",
-        body: JSON.stringify({ name: $("inv-name").value, phone: $("inv-phone").value, phoneType: $("inv-type").value }),
-      });
-      $("msg").textContent = data.invite.status === "sent" ? "Text sent." : (data.invite.detail || "Logged.");
-      $("inv-name").value = "";
-      $("inv-phone").value = "";
+      $("msg").textContent = "Sending…";
+      try {
+        const data = await api("/admin/app-invites", {
+          method: "POST",
+          body: JSON.stringify({ name: $("inv-name").value, phone: $("inv-phone").value, phoneType: $("inv-type").value }),
+        });
+        $("msg").textContent = inviteSummary(data, "Done");
+        $("inv-name").value = "";
+        $("inv-phone").value = "";
+      } catch (err) {
+        $("msg").textContent = "Could not send the app link: " + (err.message || "unknown error");
+      }
       loadInvites();
     };
     $("save-dist").onclick = async () => {
+      try {
       await api("/admin/app-distribution", {
         method: "PUT",
         body: JSON.stringify({ androidApkUrl: $("apk-url").value, androidApkVersion: $("apk-version").value, testflightUrl: $("tf-url").value }),
       });
       $("msg").textContent = "Build links saved.";
+      loadInvites();
+      } catch (err) {
+        $("msg").textContent = "Could not save build links: " + (err.message || "unknown error");
+      }
     };
     const origLoad = load;
     load = async function () { await origLoad(); await loadInvites(); };
@@ -320,8 +366,26 @@
         data.rows.slice(0, 12).map((row) => `<div>${row.name} · ${row.state || ""} · ${row.phone || "no phone"} ${row.duplicate ? "· duplicate" : ""} ${row.error || ""}</div>`).join("");
     };
     $("commit").onclick = async () => {
-      const result = await api("/admin/import/commit", { method: "POST", body: JSON.stringify({ csv: csvText, mapping: mapFields() }) });
+      const result = await api("/admin/import/commit", { method: "POST", body: JSON.stringify({
+        csv: csvText,
+        mapping: mapFields(),
+        leadType: $("upload-lead-type").value,
+        notes: $("upload-notes").value,
+      }) });
       $("msg").textContent = `Created ${result.created} in Uploaded Leads. Skipped ${result.duplicates} duplicates.`;
+      load();
+    };
+    $("save-details").onclick = async () => {
+      const ids = selectedIds();
+      if (!ids.length) { $("msg").textContent = "Select at least one lead."; return; }
+      const leadType = $("edit-lead-type").value;
+      const notes = $("edit-notes").value;
+      if (!leadType.trim() && !notes.trim()) { $("msg").textContent = "Enter a lead type or notes."; return; }
+      const body = { ids };
+      if (leadType.trim()) body.leadType = leadType;
+      if (notes.trim()) body.notes = notes;
+      const result = await api("/admin/leads/details", { method: "POST", body: JSON.stringify(body) });
+      $("msg").textContent = `Saved lead type and notes on ${result.updated} lead${result.updated === 1 ? "" : "s"}.`;
       load();
     };
     if (localStorage.getItem(tokenKey)) { showApp(); load().catch(() => showLogin()); } else showLogin();

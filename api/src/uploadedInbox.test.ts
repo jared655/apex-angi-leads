@@ -117,4 +117,16 @@ assert(snap.lists.uploaded.some((lead) => lead.name === "Admin Upload" && !lead.
 assert(!snap.lists.unclaimed.some((lead) => lead.name === "Admin Upload"), "web dialer keeps the upload out of the Angi list");
 assert(second.leads.every((lead) => snap.lists.active.some((row) => row.id === lead.id)), "Reuben's batch is Active");
 
+// Uploaded Didn't Answer: uploaded leads marked Didn't Answer get their own dialer list.
+const upNa = second.leads[0];
+const angiNa = claimLead(angi.id, "user_reuben");
+assert(angiNa.ok, "reuben claims an Angi lead");
+db.prepare("UPDATE leads SET stage = 'no_answer' WHERE id IN (?, ?)").run(upNa.id, angi.id);
+const split = await webDialerSnapshot("user_reuben");
+assert(split.lists.uploaded_no_answer.some((lead) => lead.id === upNa.id), "uploaded lead marked Didn't Answer is in Uploaded Didn't Answer");
+assert(!split.lists.no_answer.some((lead) => lead.id === upNa.id), "uploaded lead marked Didn't Answer is not in Didn't Answer");
+assert(split.lists.no_answer.some((lead) => lead.id === angi.id), "Angi lead marked Didn't Answer stays in Didn't Answer");
+assert(!split.lists.uploaded_no_answer.some((lead) => lead.id === angi.id), "Angi lead marked Didn't Answer is not in Uploaded Didn't Answer");
+assert(split.counts.uploaded_no_answer === split.lists.uploaded_no_answer.length, "Uploaded Didn't Answer count matches its list");
+
 console.log("OK: uploaded leads are a separate inbox and Take 20 claims them onto Active");

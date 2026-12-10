@@ -748,6 +748,7 @@ const server = createServer((req, res) => {
       "styles.css": "text/css; charset=utf-8",
       "dial_helpers.js": "text/javascript; charset=utf-8",
       "icon.svg": "image/svg+xml",
+      "call-script.html": "text/html; charset=utf-8",
     };
     if (!types[name] || name.includes("..")) {
       res.writeHead(404, { "content-type": "text/plain" });

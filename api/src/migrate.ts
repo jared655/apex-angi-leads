@@ -71,4 +71,6 @@ CREATE TABLE IF NOT EXISTS app_invites (
   expires_at TEXT NOT NULL
 );
 `);
+  // Undo for Bad Phone Number: what the lead looked like before its last number was removed.
+  addColumn(db, "lead_phones", "prev_lead_state", "TEXT");
 }

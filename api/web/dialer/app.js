@@ -1614,6 +1614,35 @@
     e.stopPropagation();
     askBadPhone(bad);
   });
+  async function restoreBadPhone(btn) {
+    const phoneId = btn.getAttribute("data-restore-phone");
+    const num = btn.getAttribute("data-restore-num") || "this number";
+    const name = btn.getAttribute("data-restore-name") || "this lead";
+    const moved = btn.getAttribute("data-restore-moved") === "1";
+    const msg = moved
+      ? "Put " + num + " back on " + name + "? " + name + " goes back to the list it was in before."
+      : "Put " + num + " back on " + name + "?";
+    if (!phoneId || !window.confirm(msg)) return;
+    btn.disabled = true;
+    try {
+      const snap = await api("/api/bad-phone/restore", { method: "POST", body: JSON.stringify({ phoneId }) });
+      state = snap;
+      const r = snap.restoreResult || {};
+      toast(r.leadRestored ? (num + " is back on " + name + ", and " + name + " is back in " + (({ claimed: "Active", no_answer: "Didn't Answer", unclaimed: "New Leads", sold: "Sold", lost: "Lost" })[r.stage] || "its list") + ".") : (num + " is back on " + name + "."));
+      try { render(); } catch (_) {}
+    } catch (err2) {
+      if (err2.auth) return;
+      toast(err2.message || "Could not restore that number.");
+      btn.disabled = false;
+    }
+  }
+  document.addEventListener("click", (e) => {
+    const rb = e.target.closest && e.target.closest("[data-restore-phone]");
+    if (!rb) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void restoreBadPhone(rb);
+  }, true);
   const badConfirm = $("bad-phone-confirm-btn");
   const badCancel = $("bad-phone-cancel");
   if (badConfirm) badConfirm.addEventListener("click", () => { void submitBadPhone(); });
@@ -2395,6 +2424,7 @@
       badges.push(`<button class="btn btn-status-na btn-fu-na" type="button" data-fu-no-answer="${esc(l.id)}" title="Keep in Follow Up, count this miss, and set the callback for the next business day. No text is sent.">No answer</button>`);
     }
     if (l.badPhone) badges.push(`<span class="badge block">${l.leadMoved ? "No numbers left" : "Removed number"}</span>`);
+    if (l.badPhone && l.badPhoneId) badges.push(`<button class="btn btn-dark btn-restore-phone" type="button" data-restore-phone="${esc(l.badPhoneId)}" data-restore-num="${esc(l.phone || "")}" data-restore-name="${esc(l.name || "")}" data-restore-moved="${l.leadMoved ? "1" : "0"}" title="Put this number back on the lead">Undo — restore number</button>`);
     const openId = l.leadId || l.id;
     const on = sel && (l.id === sel || l.leadId === sel) ? " selected" : "";
     const done = (l.alreadyDialedToday || l.skipReason === "already_called_today") ? " done" : "";

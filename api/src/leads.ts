@@ -20,7 +20,7 @@ export const UPLOADED_CLAIM_BATCH = 20;
 const UPLOADED_WHERE = `(lower(COALESCE(source, '')) = 'csv' OR lower(COALESCE(external_id, '')) LIKE 'csv-%')`;
 import { findUserById } from "./auth.ts";
 import { redactUnclaimedForReps } from "./flags.ts";
-import { activePhones, markStoredPhoneBad, saveLeadPhones } from "./phones.ts";
+import { activePhones, getStoredPhone, markStoredPhoneBad, reactivateStoredPhone, saveLeadPhones } from "./phones.ts";
 import { trySendNoAnswerSms, type SmsResult } from "./quo.ts";
 import { captureAngiNotice, captureCustomerEmail } from "./sync/email.ts";
 import { queueSalesRepSync } from "./notionSalesRep.ts";
@@ -822,6 +822,14 @@ export function markLeadPhoneBad(
   const ts = nowIso();
   const leadMoved = marked.remaining.length === 0;
   if (leadMoved) {
+    const prev = {
+      stage: lead.stage,
+      needs_follow_up: lead.needs_follow_up ?? 0,
+      follow_up_at: lead.follow_up_at ?? null,
+      follow_up_date: lead.follow_up_date ?? null,
+      follow_up_sent_at: lead.follow_up_sent_at ?? null,
+    };
+    db.prepare(`UPDATE lead_phones SET prev_lead_state = ? WHERE id = ?`).run(JSON.stringify(prev), marked.id);
     db.prepare(
       `UPDATE leads SET stage = 'bad_phone', phone = NULL, needs_follow_up = 0,
          follow_up_at = NULL, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ?
@@ -840,6 +848,60 @@ export function markLeadPhoneBad(
     remaining: marked.remaining,
     leadMoved,
   };
+}
+
+const RESTORABLE_STAGES = new Set(["unclaimed", "claimed", "no_answer", "sold", "lost"]);
+
+/** Undo a Bad Phone Number: the number goes back on its lead. If the lead had moved to
+ *  Bad Phone Number because that was its last number, it returns to the list it was in. */
+export function restoreBadPhone(
+  phoneId: string,
+  userId: string
+):
+  | { lead: LeadPublic; restoredPhone: string; leadRestored: boolean; stage: string }
+  | { error: string; status: number } {
+  const stored = getStoredPhone(phoneId);
+  if (!stored) return { error: "That bad number was not found", status: 404 };
+  if (stored.status !== "bad") return { error: "That number is already back on the lead", status: 409 };
+  const lead = getLead(stored.lead_id);
+  if (!lead) return { error: "Lead not found", status: 404 };
+  const ts = nowIso();
+  reactivateStoredPhone(stored.id);
+  const phones = activePhones(lead.id, null);
+  let leadRestored = false;
+  let stage: string = lead.stage;
+  if (lead.stage === "bad_phone") {
+    let prev: Record<string, unknown> = {};
+    try {
+      prev = stored.prev_lead_state ? JSON.parse(stored.prev_lead_state) : {};
+    } catch {
+      prev = {};
+    }
+    const prevStage = typeof prev.stage === "string" && RESTORABLE_STAGES.has(prev.stage) ? prev.stage : null;
+    stage = prevStage || (lead.claimed_by ? "claimed" : "unclaimed");
+    const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+    db.prepare(
+      `UPDATE leads SET stage = ?, phone = ?, needs_follow_up = ?, follow_up_at = ?, follow_up_date = ?,
+         follow_up_sent_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      stage,
+      phones[0] ?? stored.phone,
+      Number(prev.needs_follow_up) ? 1 : 0,
+      str(prev.follow_up_at),
+      str(prev.follow_up_date),
+      str(prev.follow_up_sent_at),
+      ts,
+      lead.id
+    );
+    leadRestored = true;
+  } else {
+    db.prepare(`UPDATE leads SET phone = ?, updated_at = ? WHERE id = ?`).run(phones[0] ?? stored.phone, ts, lead.id);
+  }
+  addEvent(lead.id, "bad_phone_restored", userId, `Restored phone number: ${stored.phone}`);
+  bumpSyncRevision();
+  emit({ type: "lead.updated", leadId: lead.id });
+  return { lead: toPublicLead(getLead(lead.id)!, userId, { full: true }), restoredPhone: stored.phone, leadRestored, stage };
 }
 
 export function inboxCounts(): { angi: number; uploaded: number; total: number } {

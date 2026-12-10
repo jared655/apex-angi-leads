@@ -12,9 +12,10 @@ import {
   listUnclaimed,
   listUploaded,
   markLeadPhoneBad,
+  restoreBadPhone,
   toPublicLead,
 } from "./leads.ts";
-import { listBadPhoneRecords } from "./phones.ts";
+import { getStoredPhone, listBadPhoneRecords } from "./phones.ts";
 import { adminSeesAll } from "./flags.ts";
 import { applyCallOutcome } from "./outcomes.ts";
 import { normalizePhone } from "./quo.ts";
@@ -30,6 +31,7 @@ export type DialerLead = {
   e164?: string | null;
   leadId?: string;
   badPhone?: boolean;
+  badPhoneId?: string;
   leadMoved?: boolean;
   email?: string | null;
   address?: string | null;
@@ -175,6 +177,7 @@ function badPhoneList(userId: string): DialerLead[] {
     stage: row.stage,
     manualCallOk: false,
     badPhone: true,
+    badPhoneId: row.id,
     leadMoved: row.leadMoved,
     doNotContact: false,
   }));
@@ -472,4 +475,25 @@ export async function webDialerConfirmDial(userId: string) {
     session.todayLog.unshift({ name: session.current.name, outcome: "dialed", ts: new Date().toISOString(), direction: "outgoing" });
   }
   return webDialerSnapshot(userId);
+}
+
+/** Undo a Bad Phone Number from the web dialer. */
+export async function webDialerRestoreBadPhone(userId: string, phoneId: string) {
+  const stored = getStoredPhone(phoneId);
+  if (!stored) return { error: "That bad number was not found", status: 404 as const };
+  const row = getLead(stored.lead_id);
+  if (!row) return { error: "Lead not found", status: 404 as const };
+  if (leadAccess(userId, row) !== "full" && !isActiveAdmin(userId)) return { error: "Lead not found", status: 404 as const };
+  const restored = restoreBadPhone(phoneId, userId);
+  if ("error" in restored) return { error: restored.error, status: restored.status as 404 | 409 };
+  const snap = await webDialerSnapshot(userId);
+  return {
+    ...snap,
+    restoreResult: {
+      leadId: stored.lead_id,
+      restoredPhone: restored.restoredPhone,
+      leadRestored: restored.leadRestored,
+      stage: restored.stage,
+    },
+  };
 }

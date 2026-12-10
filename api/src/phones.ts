@@ -139,7 +139,7 @@ export function markStoredPhoneBad(
   fallbackPhone: string | null | undefined,
   rawPhone: string,
   userId: string
-): { ok: true; removed: string; remaining: string[] } | { ok: false; error: string; status: number } {
+): { ok: true; id: string; removed: string; remaining: string[] } | { ok: false; error: string; status: number } {
   const key = phoneKey(rawPhone);
   if (!key) return { ok: false, error: "Phone could not be read", status: 400 };
   materializeFallback(leadId, fallbackPhone);
@@ -150,7 +150,7 @@ export function markStoredPhoneBad(
   if (row.status === "bad") return { ok: false, error: "That number is already in Bad Phone Number", status: 409 };
   const ts = nowIso();
   db.prepare(`UPDATE lead_phones SET status = 'bad', bad_at = ?, bad_by = ? WHERE id = ?`).run(ts, userId, row.id);
-  return { ok: true, removed: row.phone, remaining: activePhones(leadId, null) };
+  return { ok: true, id: row.id, removed: row.phone, remaining: activePhones(leadId, null) };
 }
 
 export function listBadPhoneRecords(viewerId: string, seeAll: boolean): BadPhoneRecord[] {
@@ -188,4 +188,19 @@ export function listBadPhoneRecords(viewerId: string, seeAll: boolean): BadPhone
       badAt: row.bad_at,
       badBy: row.bad_by,
     }));
+}
+
+export type BadPhoneRow = { id: string; lead_id: string; phone: string; status: string; prev_lead_state: string | null };
+
+export function getStoredPhone(id: string): BadPhoneRow | null {
+  return (
+    (db
+      .prepare(`SELECT id, lead_id, phone, status, prev_lead_state FROM lead_phones WHERE id = ?`)
+      .get(id) as BadPhoneRow | undefined) || null
+  );
+}
+
+/** Put a bad number back on its lead as an active number. */
+export function reactivateStoredPhone(id: string): void {
+  db.prepare(`UPDATE lead_phones SET status = 'active', bad_at = NULL, bad_by = NULL, prev_lead_state = NULL WHERE id = ?`).run(id);
 }

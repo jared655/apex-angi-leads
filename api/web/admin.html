@@ -121,7 +121,7 @@
         <h3>Bad Phone Number</h3>
         <p class="muted">Each number marked bad, with the person it came from. The lead stays in its list when other numbers remain. It leaves the calling lists only when the last number is marked bad.</p>
         <table>
-          <thead><tr><th>Person</th><th>Bad number</th><th>Lead</th><th>When</th></tr></thead>
+          <thead><tr><th>Person</th><th>Bad number</th><th>Lead</th><th>When</th><th>Undo</th></tr></thead>
           <tbody id="bad-phones"></tbody>
         </table>
       </section>
@@ -287,7 +287,27 @@
           <td>${esc(row.phone)}</td>
           <td>${row.leadMoved ? "Moved here — no numbers left" : esc(row.stage || "")}</td>
           <td>${esc((row.badAt || "").replace("T", " ").slice(0, 16))}</td>
-        </tr>`).join("") || `<tr><td colspan="4">No bad phone numbers yet.</td></tr>`;
+          <td><button type="button" class="ghost" data-restore-phone="${esc(row.id)}" data-restore-num="${esc(row.phone)}" data-restore-name="${esc(row.name)}" data-restore-moved="${row.leadMoved ? "1" : "0"}">Restore number</button></td>
+        </tr>`).join("") || `<tr><td colspan="5">No bad phone numbers yet.</td></tr>`;
+      body.querySelectorAll("[data-restore-phone]").forEach((btn) => {
+        btn.onclick = () => restoreBadPhone(btn);
+      });
+    }
+    async function restoreBadPhone(btn) {
+      const name = btn.dataset.restoreName || "this lead";
+      const phone = btn.dataset.restoreNum || "this number";
+      const moved = btn.dataset.restoreMoved === "1";
+      const message = moved
+        ? `Put ${phone} back on ${name}? ${name} goes back to the list it was in before.`
+        : `Put ${phone} back on ${name}?`;
+      if (!window.confirm(message)) return;
+      try {
+        await api("/leads/bad-phones/" + encodeURIComponent(btn.dataset.restorePhone) + "/restore", { method: "POST", body: "{}" });
+        $("msg").textContent = `${phone} is back on ${name}.`;
+      } catch (err) {
+        $("msg").textContent = err.message || "Could not restore that number.";
+      }
+      load();
     }
     async function markBadPhone(btn) {
       const name = btn.dataset.badName || "this lead";

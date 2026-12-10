@@ -43,6 +43,7 @@ import { getSetting } from "./db.ts";
 import {
   dialerLists,
   webDialerBadPhone,
+  webDialerRestoreBadPhone,
   webDialerCall,
   webDialerConfirmDial,
   webDialerSkip,
@@ -475,6 +476,15 @@ export function registerRevamp(app: Hono): void {
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const body = await c.req.json().catch(() => ({}));
     const result = await webDialerBadPhone(user.id, String(body.leadId || ""), String(body.phone || ""));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.post("/web-dialer/bad-phone/restore", async (c) => {
+    const user = userFrom(c);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const result = await webDialerRestoreBadPhone(user.id, String(body.phoneId || ""));
     if ("error" in result) return c.json({ error: result.error }, result.status);
     return c.json(result);
   });

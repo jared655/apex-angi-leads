@@ -3,9 +3,9 @@ import { seedUsers } from "./auth.ts";
 import { commitCsv, previewCsv } from "./adminApi.ts";
 import { db } from "./db.ts";
 import { claimLead, getLead, insertNormalizedLead, listMine, listUploaded } from "./leads.ts";
-import { markLeadPhoneBad } from "./leads.ts";
+import { markLeadPhoneBad, restoreBadPhone } from "./leads.ts";
 import { collectPhones, isPhoneHeader, splitPhoneField } from "./phones.ts";
-import { resetWebDialerSessions, webDialerBadPhone, webDialerSnapshot } from "./webDialer.ts";
+import { resetWebDialerSessions, webDialerBadPhone, webDialerRestoreBadPhone, webDialerSnapshot } from "./webDialer.ts";
 
 seedUsers();
 resetWebDialerSessions();
@@ -78,6 +78,31 @@ assert(badRows.filter((row) => row.leadId === pat!.id).length === 3, "every remo
 const dialRemoved = await webDialerBadPhone("user_jared", legacy.id, "8015554101");
 assert("error" in dialRemoved && dialRemoved.status === 409, "marking the same number again is refused");
 
+
+// Undo: restoring the last-removed number brings the lead back to Active (claimed).
+const patBad = (await webDialerSnapshot("user_jared")).lists.bad_phone.filter((row) => row.leadId === pat!.id);
+const row3103 = patBad.find((row) => (row.phone || "").includes("3103"));
+assert(row3103?.badPhoneId, "bucket rows carry the stored phone id");
+const back = await webDialerRestoreBadPhone("user_jared", row3103!.badPhoneId!);
+assert(!("error" in back) && back.restoreResult.leadRestored && back.restoreResult.stage === "claimed", "undo returns the lead to its old stage");
+assert(getLead(pat!.id)?.stage === "claimed" && getLead(pat!.id)?.phone === "801-555-3103", "lead is back on Active with the restored number");
+assert(listMine("user_jared").some((lead) => lead.id === pat!.id), "back on Active");
+const again2 = await webDialerRestoreBadPhone("user_jared", row3103!.badPhoneId!);
+assert("error" in again2 && again2.status === 409, "restoring twice is refused");
+// Undo a non-last number: lead stays put, number comes back, primary follows position order.
+const row3101 = patBad.find((row) => (row.phone || "").includes("3101"));
+const back2 = restoreBadPhone(row3101!.badPhoneId!, "user_jared");
+assert(!("error" in back2) && !back2.leadRestored, "lead was not moved, so it is not re-staged");
+assert(getLead(pat!.id)?.phone === "801-555-3101" && back2.lead.phones?.join("|") === "801-555-3101|801-555-3103", "first number by upload order is primary again");
+assert((await webDialerSnapshot("user_jared")).lists.bad_phone.filter((row) => row.leadId === pat!.id).length === 1, "only the still-bad number stays in the bucket");
+// Old single-number lead: restore after its only number was marked bad.
+const legacyRow = (await webDialerSnapshot("user_jared")).lists.bad_phone.find((row) => row.leadId === legacy.id);
+const legacyBack = restoreBadPhone(legacyRow!.badPhoneId!, "user_jared");
+assert(!("error" in legacyBack) && getLead(legacy.id)?.stage === "claimed" && getLead(legacy.id)?.phone, "legacy lead comes back to Active");
+// Reps cannot restore someone else's number.
+const other = await webDialerRestoreBadPhone("user_nobody", row3103!.badPhoneId!);
+assert("error" in other, "unknown users are refused");
+
 const require = createRequire(import.meta.url);
 const helpers = require("../web/dialer/dial_helpers.js") as {
   phoneLinesHtml: (lead: { id: string; name: string; phone?: string; phones?: string[] }, state: unknown, flags: unknown) => string;
@@ -93,4 +118,4 @@ assert(html.includes("801-555-3101") && html.includes("801-555-3102"), "dialer s
 assert((html.match(/Bad phone number/g) || []).length === 2, "bad phone button sits on each number");
 assert(html.includes('data-bad-only="0"'), "more than one number is not treated as the last");
 
-console.log("OK: multi-number upload and bad phone numbers");
+console.log("OK: multi-number upload, bad phone numbers, and undo");

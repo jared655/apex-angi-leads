@@ -26,7 +26,7 @@ import {
 } from "./auth.ts";
 import { adminOnly, isActiveAdmin, leadAccess } from "./access.ts";
 import { adminSeesAll, flagSnapshot } from "./flags.ts";
-import { listBadPhoneRecords } from "./phones.ts";
+import { getStoredPhone, listBadPhoneRecords } from "./phones.ts";
 import { registerRevamp } from "./revampRoutes.ts";
 import { startCallsTodayScheduler } from "./callsTodayJob.ts";
 import { seedDemoAccount } from "./seedDemo.ts";
@@ -50,6 +50,7 @@ import {
   listUnclaimed,
   listUploaded,
   markLeadPhoneBad,
+  restoreBadPhone,
   markLost,
   markNoAnswer,
   addLeadEvent,
@@ -545,6 +546,18 @@ app.post("/leads/:id/bad-phone", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const result = markLeadPhoneBad(c.req.param("id"), user.id, String(body.phone || ""), body.note ? String(body.note) : null);
   if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 404 | 409);
+  return c.json(result);
+});
+app.post("/leads/bad-phones/:phoneId/restore", async (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const stored = getStoredPhone(c.req.param("phoneId"));
+  if (!stored) return c.json({ error: "That bad number was not found" }, 404);
+  const row = getLead(stored.lead_id);
+  if (!row) return c.json({ error: "Lead not found" }, 404);
+  if (leadAccess(user.id, row) !== "full" && !isActiveAdmin(user.id)) return c.json({ error: "Lead not found" }, 404);
+  const result = restoreBadPhone(stored.id, user.id);
+  if ("error" in result) return c.json({ error: result.error }, result.status as 404 | 409);
   return c.json(result);
 });
 app.post("/leads/:id/notes", async (c) => {

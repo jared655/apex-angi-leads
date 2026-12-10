@@ -423,6 +423,23 @@ async def claim_uploaded(request: Request):
     return snap
 
 
+@app.post("/api/bad-phone")
+async def bad_phone(request: Request):
+    """Remove one number from a lead and record it in Bad Phone Number."""
+    if (err := _need_auth(request)):
+        return err
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    lead_id = str((body or {}).get("leadId") or "").strip()
+    phone = str((body or {}).get("phone") or "").strip()
+    if not lead_id or not phone:
+        return JSONResponse({"error": "Choose a lead and a phone number."}, status_code=400)
+    try:
+        return dialer.mark_bad_phone(lead_id, phone, note=(body or {}).get("note"))
+    except Exception:
+        log.exception("bad phone failed")
+        return JSONResponse({"error": "Could not mark that number."}, status_code=502)
+
+
 @app.post("/api/set-status")
 async def set_status(request: Request):
     """Didn't Answer, Follow Up, or Follow-up No Answer — same Apex endpoints the phone app uses, as Jared."""

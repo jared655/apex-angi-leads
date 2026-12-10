@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS leads (
   raw_json TEXT,
   email_lookup_at TEXT,
   source TEXT NOT NULL DEFAULT 'angi',
-  stage TEXT NOT NULL DEFAULT 'unclaimed', -- unclaimed|claimed|no_answer|sold|lost
+  stage TEXT NOT NULL DEFAULT 'unclaimed', -- unclaimed|claimed|no_answer|sold|lost|bad_phone
   claimed_by TEXT,
   claimed_at TEXT,
   needs_follow_up INTEGER NOT NULL DEFAULT 0,

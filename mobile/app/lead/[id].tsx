@@ -3,6 +3,7 @@ import { useLocalSearchParams } from "expo-router";
 import * as Linking from "expo-linking";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -70,6 +71,39 @@ export default function LeadDetailScreen() {
     }
   }
 
+  function askBadPhone(phone: string) {
+    if (!lead) return;
+    const only = leadPhones(lead).length <= 1;
+    Alert.alert(
+      "Bad phone number",
+      only
+        ? `Remove ${phone} from ${lead.customerName}? This is the only number, so they move to Bad Phone Number and out of the calling lists. No text is sent.`
+        : `Remove ${phone} from ${lead.customerName}? They stay in this list with the other numbers. No text is sent.`,
+      [
+        { text: "Back", style: "cancel" },
+        { text: "Confirm — Bad phone number", style: "destructive", onPress: () => void confirmBadPhone(phone) },
+      ]
+    );
+  }
+
+  async function confirmBadPhone(phone: string) {
+    if (!lead) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api<{ lead: Lead; leadMoved: boolean }>(`/leads/${lead.id}/bad-phone`, {
+        method: "POST",
+        body: JSON.stringify({ phone }),
+      });
+      setLead(result.lead);
+      setOutcomeNote(result.leadMoved ? `${result.lead.customerName} moved to Bad Phone Number.` : `Removed ${phone}. The other numbers are still on this lead.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not mark that number.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runOutcome(action: string, date?: string) {
     if (!lead) return;
     setBusy(true);
@@ -110,11 +144,30 @@ export default function LeadDetailScreen() {
           {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
           {lead.stage === "sold" ? <Badge label="Sold" tone="success" /> : null}
           {lead.stage === "lost" ? <Badge label="Lost" tone="danger" /> : null}
+          {lead.stage === "bad_phone" ? <Badge label="Bad Phone Number" tone="danger" /> : null}
         </View>
       </View>
 
       <View style={styles.card}>
-        <Row label="Phone" value={lead.phone} onPress={lead.phone ? () => Linking.openURL(`tel:${lead.phone}`) : undefined} />
+        {leadPhones(lead).length ? (
+          <View style={styles.rowItem}>
+            <Text style={styles.rowLabel}>Phone</Text>
+            {leadPhones(lead).map((phone) => (
+              <View key={phone} style={styles.phoneLine}>
+                <Pressable onPress={() => Linking.openURL(`tel:${phone}`)}>
+                  <Text style={[styles.rowValue, styles.link]}>{phone}</Text>
+                </Pressable>
+                {mine || user?.role === "admin" ? (
+                  <Pressable onPress={() => askBadPhone(phone)} disabled={busy}>
+                    <Text style={styles.badPhone}>Bad phone number</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Row label="Phone" value={lead.phone} />
+        )}
         <Row label="Email" value={lead.email} onPress={lead.email ? () => Linking.openURL(`mailto:${lead.email}`) : undefined} />
         <Row label="Address" value={location} />
         <Row label="Angi ID" value={lead.externalId} />
@@ -258,6 +311,11 @@ function nextDates(): string[] {
   return days;
 }
 
+function leadPhones(lead: Lead): string[] {
+  if (lead.phones && lead.phones.length) return lead.phones.filter(Boolean);
+  return lead.phone ? [lead.phone] : [];
+}
+
 function Row({ label, value, onPress }: { label: string; value: string | null | undefined; onPress?: () => void }) {
   if (!value) return null;
   return (
@@ -296,6 +354,8 @@ const styles = StyleSheet.create({
   q: { color: colors.muted, fontSize: 12, marginBottom: 2, fontWeight: "700" },
   actions: { gap: 10, marginBottom: 12 },
   row: { flexDirection: "row", gap: 8 },
+  phoneLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 },
+  badPhone: { color: colors.danger, fontWeight: "700", fontSize: 13 },
   input: {
     borderWidth: 1,
     borderColor: colors.line,

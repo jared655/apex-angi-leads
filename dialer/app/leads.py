@@ -444,7 +444,7 @@ def is_uploaded_lead(lead: dict | None) -> bool:
 
 def new_inbox_name(lead: dict | None, list_name: str | None) -> str | None:
     """'unclaimed' or 'uploaded' when this row is still a new-leads inbox, else None."""
-    if list_name in {"active", "no_answer", "follow_ups", "calls_today", "sold", "lost"}:
+    if list_name in {"active", "no_answer", "follow_ups", "calls_today", "sold", "lost", "bad_phone"}:
         return None
     stage = (lead or {}).get("stage")
     if list_name not in {"unclaimed", "uploaded"} and stage != "unclaimed":
@@ -452,6 +452,16 @@ def new_inbox_name(lead: dict | None, list_name: str | None) -> str | None:
     if list_name == "uploaded" or is_uploaded_lead(lead):
         return "uploaded"
     return "unclaimed"
+
+
+def _lead_phones(lead: dict) -> list[str]:
+    raw = lead.get("phones")
+    if isinstance(raw, list):
+        phones = [str(phone).strip() for phone in raw if str(phone or "").strip()]
+        if phones:
+            return phones
+    one = str(lead.get("phone") or "").strip()
+    return [one] if one else []
 
 
 def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | None = None) -> dict:
@@ -480,6 +490,7 @@ def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | 
         "name": lead.get("customerName") or lead.get("name") or "Unknown",
         "state": region,
         "phone": lead.get("phone"),
+        "phones": _lead_phones(lead),
         "e164": e164(lead.get("phone")),
         "email": lead.get("email"),
         "address": lead.get("fullAddress")
@@ -1226,6 +1237,36 @@ def fetch_pipeline(client: httpx.Client | None = None) -> dict:
             unclaimed_rows = angi_rows
         out[LIST_UNCLAIMED] = unclaimed_rows
         out[LIST_UPLOADED] = uploaded_rows
+        bad_rows: list[dict] = []
+        try:
+            bad = client.get(
+                f"{config.APEX_API_BASE}/leads/bad-phones",
+                headers=headers,
+                timeout=45,
+            )
+            if bad.status_code != 404:
+                bad.raise_for_status()
+                body = bad.json()
+                bad_rows = list((body or {}).get("records") or [])
+        except httpx.HTTPStatusError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+        out["bad_phone"] = [
+            {
+                "id": f"bad:{row.get('id')}",
+                "leadId": row.get("leadId"),
+                "name": row.get("name") or "Unknown",
+                "state": row.get("state"),
+                "phone": row.get("phone"),
+                "phones": [row.get("phone")] if row.get("phone") else [],
+                "listName": "bad_phone",
+                "stage": row.get("stage"),
+                "manualCallOk": False,
+                "badPhone": True,
+                "leadMoved": bool(row.get("leadMoved")),
+            }
+            for row in bad_rows
+        ]
         return out
     finally:
         if own:
@@ -1279,10 +1320,16 @@ def lead_matches_query(lead: dict, parsed: dict) -> bool:
     digits = parsed.get("digits") or ""
     words = parsed.get("words") or []
     if digits:
-        d = re.sub(r"\D", "", lead.get("phone") or "")
-        if len(d) == 11 and d.startswith("1"):
-            d = d[1:]
-        return bool(d) and (d == digits if len(digits) >= 10 else digits in d)
+        numbers = list(lead.get("phones") or [])
+        if lead.get("phone"):
+            numbers.append(lead.get("phone"))
+        for number in numbers:
+            d = re.sub(r"\D", "", number or "")
+            if len(d) == 11 and d.startswith("1"):
+                d = d[1:]
+            if d and (d == digits if len(digits) >= 10 else digits in d):
+                return True
+        return False
     if words:
         name = (lead.get("customerName") or lead.get("name") or "").lower()
         return bool(name) and all(w in name for w in words)
@@ -1653,6 +1700,29 @@ def _active_via_follow_up(client: httpx.Client, token: str, lead_id: str, note: 
         "smsPossible": False,
         **preview,
     }
+
+
+def mark_bad_phone(lead_id: str, phone: str, *, note: str | None = None, client: httpx.Client | None = None) -> dict:
+    """Remove one number from a lead and record it in Bad Phone Number."""
+    own = client is None
+    client = client or httpx.Client()
+    try:
+        token, user = _apex_auth(client, jared_only=False)
+        response = client.post(
+            f"{config.APEX_API_BASE}/leads/{lead_id}/bad-phone",
+            json={"phone": phone, "note": note or ""},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=45,
+        )
+        data = response.json() if response.content else {}
+        if response.status_code >= 400:
+            return {"ok": False, "error": data.get("error") or f"HTTP {response.status_code}", "user": user}
+        data["ok"] = True
+        data["user"] = user
+        return data
+    finally:
+        if own:
+            client.close()
 
 
 def post_call_outcome(lead_id: str, action: str, *, note: str | None = None, follow_up_date: str | None = None, client: httpx.Client | None = None) -> dict:

@@ -24,8 +24,9 @@ import {
   verifyLogin,
   verifyToken,
 } from "./auth.ts";
-import { adminOnly, leadAccess } from "./access.ts";
-import { flagSnapshot } from "./flags.ts";
+import { adminOnly, isActiveAdmin, leadAccess } from "./access.ts";
+import { adminSeesAll, flagSnapshot } from "./flags.ts";
+import { listBadPhoneRecords } from "./phones.ts";
 import { registerRevamp } from "./revampRoutes.ts";
 import { startCallsTodayScheduler } from "./callsTodayJob.ts";
 import { seedDemoAccount } from "./seedDemo.ts";
@@ -48,6 +49,7 @@ import {
   listNoAnswer,
   listUnclaimed,
   listUploaded,
+  markLeadPhoneBad,
   markLost,
   markNoAnswer,
   addLeadEvent,
@@ -271,6 +273,12 @@ app.get("/leads/no-answer", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   return c.json({ leads: listNoAnswer(user.id) });
+});
+app.get("/leads/bad-phones", (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const seeAll = isActiveAdmin(user.id) && adminSeesAll();
+  return c.json({ records: listBadPhoneRecords(user.id, seeAll) });
 });
 app.get("/leads/archive", (c) => {
   const user = currentUser(c);
@@ -528,6 +536,17 @@ app.post("/leads/:id/invoice", async (c) => {
   return c.json({ ok: true, message: result.message, lead: result.lead });
 });
 
+app.post("/leads/:id/bad-phone", async (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const row = getLead(c.req.param("id"));
+  if (!row) return c.json({ error: "Lead not found" }, 404);
+  if (leadAccess(user.id, row) !== "full") return c.json({ error: "Lead not found" }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const result = markLeadPhoneBad(c.req.param("id"), user.id, String(body.phone || ""), body.note ? String(body.note) : null);
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 404 | 409);
+  return c.json(result);
+});
 app.post("/leads/:id/notes", async (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);

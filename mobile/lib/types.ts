@@ -1,4 +1,4 @@
-export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost";
+export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost" | "bad_phone";
 
 export type InterviewItem = { question: string; answer: string };
 
@@ -17,6 +17,7 @@ export type Lead = {
   angiUrl: string | null;
   customerName: string;
   phone: string | null;
+  phones?: string[] | null;
   email: string | null;
   addressLine1: string | null;
   city: string | null;

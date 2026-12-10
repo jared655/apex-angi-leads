@@ -66,6 +66,7 @@ class Dialer:
             "active": [],
             "unclaimed": [],
             "uploaded": [],
+            "bad_phone": [],
         }
         self.list_counts: dict[str, int] = {k: 0 for k in self.lists}
         self.dial_list: str = "no_answer"
@@ -608,7 +609,7 @@ class Dialer:
             pub = public_lead(raw, skip_reason=reason, list_name=list_name)
             return raw, pub, reason
 
-        lists_pub: dict[str, list[dict]] = {k: [] for k in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed", "uploaded")}
+        lists_pub: dict[str, list[dict]] = {k: [] for k in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed", "uploaded", "bad_phone")}
         raw_by_id: dict[str, dict] = {}
         skipped: list[dict] = []
         for name in ("no_answer", "follow_ups", "active"):
@@ -649,6 +650,8 @@ class Dialer:
             lists_pub["uploaded"].append(pub)
             if lead.get("id"):
                 raw_by_id[lead["id"]] = lead
+        for row in pipe.get("bad_phone") or []:
+            lists_pub["bad_phone"].append(row)
 
         # Sort each list: oldest activity first for calling lists.
         for name in ("no_answer", "follow_ups", "active"):
@@ -854,6 +857,9 @@ class Dialer:
 
     def _rebuild_auto_queue_locked(self) -> None:
         """Build the Start Dialer queue from the selected list, applying auto-dial exclusions."""
+        if self.dial_list == "bad_phone":
+            self.queue = []
+            return
         current_id = (self.current or {}).get("id")
         source = list(self.lists.get(self.dial_list) or [])
         kept = []
@@ -866,8 +872,8 @@ class Dialer:
         self.queue = kept
 
     def set_dial_list(self, name: str) -> dict:
-        if name not in DIAL_LIST_NAMES:
-            raise ValueError("Choose Calls for Today, Didn't Answer, Follow Ups, or Active.")
+        if name not in (*DIAL_LIST_NAMES, "bad_phone"):
+            raise ValueError("Choose Calls for Today, Didn't Answer, Follow Ups, Active, or Bad Phone Number.")
         with self.lock:
             if self.running and not self.awaiting_status:
                 # Don't swap mid-run; still record the preference for after Stop.
@@ -989,6 +995,34 @@ class Dialer:
         snap = self.snapshot()
         snap["claimResult"] = result
         self._emit("claimed", snap)
+        return snap
+
+    def mark_bad_phone(self, lead_id: str, phone: str, *, note: str | None = None) -> dict:
+        """Remove one number and record it in Bad Phone Number. Does not place a call."""
+        result = leadsmod.mark_bad_phone(lead_id, phone, note=note)
+        if not result.get("ok"):
+            with self.lock:
+                self.last_error = result.get("error") or "Could not mark that number."
+                snap = self.snapshot()
+            snap["badPhoneResult"] = result
+            return snap
+        try:
+            self.refresh_lists(emit_new=False)
+        except Exception:
+            log.exception("refresh after bad phone")
+        with self.lock:
+            self.last_error = None
+            if result.get("leadMoved") and (self.current or {}).get("id") == lead_id and not self.awaiting_status:
+                self.current = None
+                self.phase = "idle"
+            snap = self.snapshot()
+        snap["badPhoneResult"] = {
+            "leadId": lead_id,
+            "removedPhone": result.get("removedPhone") or phone,
+            "remaining": result.get("remaining") or [],
+            "leadMoved": bool(result.get("leadMoved")),
+        }
+        self._emit("state")
         return snap
 
     def claim_uploaded_leads(self, count: int = 20, *, dry_run: bool = False) -> dict:
@@ -1356,6 +1390,7 @@ class Dialer:
         "uploaded": "Uploaded Leads",
         "sold": "Sold",
         "lost": "Lost",
+        "bad_phone": "Bad Phone Number",
     }
     ARCHIVE_TTL = 300.0
 
@@ -1382,7 +1417,7 @@ class Dialer:
     def _search_hit(self, pub: dict, raw: dict | None, bucket: str) -> dict:
         limited = bucket in {"unclaimed", "uploaded"}
         return {
-            "id": pub.get("id"),
+            "id": pub.get("leadId") or pub.get("id"),
             "name": pub.get("name") or (raw or {}).get("customerName") or "Unknown",
             "phone": None if limited else (pub.get("phone") or (raw or {}).get("phone")),
             "address": None if limited else pub.get("address"),
@@ -1403,7 +1438,7 @@ class Dialer:
             raw_map = dict(getattr(self, "_raw_by_id", {}) or {})
         seen: set[str] = set()
         hits: list[dict] = []
-        for bucket in ("calls_today", "no_answer", "follow_ups", "active", "unclaimed", "uploaded"):
+        for bucket in ("calls_today", "no_answer", "bad_phone", "follow_ups", "active", "unclaimed", "uploaded"):
             for pub in lists.get(bucket) or []:
                 lid = pub.get("id")
                 if not lid or lid in seen:

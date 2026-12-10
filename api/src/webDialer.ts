@@ -1,6 +1,6 @@
 import { findUserById } from "./auth.ts";
 import { getCallsToday } from "./dialerState.ts";
-import { leadAccess } from "./access.ts";
+import { isActiveAdmin, leadAccess } from "./access.ts";
 import {
   claimLead,
   claimUploadedLeads,
@@ -11,8 +11,11 @@ import {
   listNoAnswer,
   listUnclaimed,
   listUploaded,
+  markLeadPhoneBad,
   toPublicLead,
 } from "./leads.ts";
+import { listBadPhoneRecords } from "./phones.ts";
+import { adminSeesAll } from "./flags.ts";
 import { applyCallOutcome } from "./outcomes.ts";
 import { normalizePhone } from "./quo.ts";
 import { quoProxyList } from "./quoLookup.ts";
@@ -23,7 +26,11 @@ export type DialerLead = {
   name: string;
   state: string | null;
   phone?: string | null;
+  phones?: string[] | null;
   e164?: string | null;
+  leadId?: string;
+  badPhone?: boolean;
+  leadMoved?: boolean;
   email?: string | null;
   address?: string | null;
   scope?: string | null;
@@ -88,6 +95,7 @@ const BUCKET_LABEL: Record<string, string> = {
   uploaded: "Uploaded Leads",
   sold: "Sold",
   lost: "Lost",
+  bad_phone: "Bad Phone Number",
 };
 
 function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLead {
@@ -102,12 +110,14 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     };
   }
   const note = lead.events?.find((event) => event.note)?.note || null;
-  const phone = lead.phone;
+  const phones = lead.phones?.length ? lead.phones : lead.phone ? [lead.phone] : [];
+  const phone = phones[0] || lead.phone;
   return {
     id: lead.id,
     name: lead.customerName,
     state: lead.state,
     phone,
+    phones,
     e164: normalizePhone(phone),
     email: lead.email,
     address: lead.fullAddress,
@@ -138,13 +148,33 @@ export function dialerLists(userId: string) {
     active,
     sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),
     lost: listArchive(userId, "lost").map((lead) => mapLead(lead, "lost", false)),
+    bad_phone: badPhoneList(userId),
   };
+}
+
+function badPhoneList(userId: string): DialerLead[] {
+  const seeAll = isActiveAdmin(userId) && adminSeesAll();
+  return listBadPhoneRecords(userId, seeAll).map((row) => ({
+    id: `bad:${row.id}`,
+    leadId: row.leadId,
+    name: row.name,
+    state: row.state,
+    phone: row.phone,
+    phones: [row.phone],
+    e164: normalizePhone(row.phone),
+    listName: "bad_phone",
+    stage: row.stage,
+    manualCallOk: false,
+    badPhone: true,
+    leadMoved: row.leadMoved,
+    doNotContact: false,
+  }));
 }
 
 function findListed(userId: string, leadId: string): DialerLead | null {
   const lists = dialerLists(userId);
   for (const rows of Object.values(lists)) {
-    const hit = rows.find((lead) => lead.id === leadId);
+    const hit = rows.find((lead) => lead.id === leadId && !lead.badPhone);
     if (hit) return hit;
   }
   return null;
@@ -167,6 +197,8 @@ export async function webDialerSnapshot(userId: string) {
   const user = findUserById(userId);
   const lists = dialerLists(userId);
   const counts = Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.length]));
+  const viewing = lists[session.dialList as keyof typeof lists] || [];
+  const queue = session.dialList === "bad_phone" ? [] : viewing;
   let current = session.current;
   if (current) current = findListed(userId, current.id) || current;
   const tel = current?.e164 ? `tel:${current.e164}` : null;
@@ -188,8 +220,8 @@ export async function webDialerSnapshot(userId: string) {
     dialUrlDesktop: tel,
     countdownLeft: null,
     manualHold: false,
-    queue: lists[session.dialList as keyof typeof lists] || [],
-    queueLength: (lists[session.dialList as keyof typeof lists] || []).length,
+    queue,
+    queueLength: queue.length,
     skippedCount: 0,
     skippedLeads: [],
     dialList: session.dialList,
@@ -219,16 +251,51 @@ export async function webDialerLead(userId: string, leadId: string) {
   if (access === "hidden") return { error: "Lead not found", status: 404 as const };
   const limited = access !== "full" || row.stage === "unclaimed";
   const pub = toPublicLead(row, userId);
-  const listName = row.stage === "unclaimed" ? (isUploadedLead(row) ? "uploaded" : "unclaimed") : "active";
+  const listName =
+    row.stage === "bad_phone"
+      ? "bad_phone"
+      : row.stage === "unclaimed"
+        ? isUploadedLead(row) ? "uploaded" : "unclaimed"
+        : "active";
   const lead = mapLead(pub, listName, limited || row.stage === "unclaimed");
   const card = limited ? lead : await cardFor(userId, lead);
+  const closed = listName === "bad_phone";
   return {
     lead,
     card,
     bucket: lead.listName,
     bucketLabel: BUCKET_LABEL[lead.listName] || lead.listName,
     limited,
-    readOnly: limited,
+    readOnly: limited || closed,
+  };
+}
+
+export async function webDialerBadPhone(userId: string, leadId: string, phone: string) {
+  const row = getLead(leadId);
+  if (!row) return { error: "Lead not found", status: 404 as const };
+  if (leadAccess(userId, row) !== "full") return { error: "Lead not found", status: 404 as const };
+  const marked = markLeadPhoneBad(leadId, userId, phone);
+  if ("error" in marked) return { error: marked.error, status: marked.status as 400 | 404 | 409 };
+  const session = sessionFor(userId);
+  if (session.current?.id === leadId) {
+    if (marked.leadMoved) {
+      session.current = null;
+      session.card = null;
+      if (!session.awaitingStatus) session.phase = "idle";
+    } else {
+      const fresh = findListed(userId, leadId);
+      if (fresh) session.current = fresh;
+    }
+  }
+  const snap = await webDialerSnapshot(userId);
+  return {
+    ...snap,
+    badPhoneResult: {
+      leadId,
+      removedPhone: marked.removedPhone,
+      remaining: marked.remaining,
+      leadMoved: marked.leadMoved,
+    },
   };
 }
 

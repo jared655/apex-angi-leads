@@ -105,13 +105,19 @@
           <button id="release" class="ghost" type="button">Return selected to new leads</button>
         </div>
         <table>
-          <thead><tr><th></th><th>Name</th><th>State</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
+          <thead><tr><th></th><th>Name</th><th>State</th><th>Phones</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
           <tbody id="leads"></tbody>
+        </table>
+        <h3>Bad Phone Number</h3>
+        <p class="muted">Each number marked bad, with the person it came from. The lead stays in its list when other numbers remain. It leaves the calling lists only when the last number is marked bad.</p>
+        <table>
+          <thead><tr><th>Person</th><th>Bad number</th><th>Lead</th><th>When</th></tr></thead>
+          <tbody id="bad-phones"></tbody>
         </table>
       </section>
       <section>
         <h2>Upload a lead list</h2>
-        <p class="muted">CSV with a name column. Map phone, email, city, state, project, and notes. New rows go to Uploaded Leads, not New Leads by Angi. Duplicates match an existing phone and stay out.</p>
+        <p class="muted">CSV with a name column. Map phone, email, city, state, project, and notes. A phone cell can hold several numbers separated by commas, semicolons, or slashes, for example 801-555-0100; 801-555-0199. Extra columns named Phone 2, Alt Phone, Mobile, or Cell are included automatically. New rows go to Uploaded Leads, not New Leads by Angi. A row stays out when any of its numbers is already on a lead.</p>
         <input id="file" type="file" accept=".csv,text/csv" />
         <div id="map"></div>
         <button id="preview" type="button">Preview</button>
@@ -126,6 +132,9 @@
     let mapping = {};
     let headers = [];
     const $ = (id) => document.getElementById(id);
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
     function authHeaders() {
       return { authorization: "Bearer " + localStorage.getItem(tokenKey), "content-type": "application/json" };
     }
@@ -169,6 +178,7 @@
       const overview = await api("/admin/overview");
       const leads = await api("/admin/leads");
       allLeads = leads.leads;
+      renderBadPhones(leads.badPhones || []);
       leadOwners = Object.fromEntries(overview.users.map((user) => [user.id, user.displayName]));
       $("reps").innerHTML = overview.users.map((user) => `
         <article style="margin-bottom:14px">
@@ -223,17 +233,54 @@
       $("reassign-user").innerHTML = users.map((user) => `<option value="${user.id}">${user.displayName}</option>`).join("");
       renderLeads();
     }
+    function stageLabel(lead) {
+      if (lead.stage === "bad_phone") return "Bad Phone Number";
+      const inbox = lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : " · New Leads by Angi") : "";
+      return lead.stage + inbox + (lead.needs_follow_up ? " · follow up" : "");
+    }
+    function phoneButtons(lead) {
+      const nums = Array.isArray(lead.phones) && lead.phones.length ? lead.phones : (lead.phone ? [lead.phone] : []);
+      if (!nums.length) return "—";
+      return nums.map((num) => `<span class="phone-line">${esc(num)} <button type="button" class="ghost" data-bad-lead="${esc(lead.id)}" data-bad-phone="${esc(num)}" data-bad-name="${esc(lead.customer_name)}" data-bad-only="${nums.length === 1 ? "1" : "0"}">Bad phone number</button></span>`).join("<br>");
+    }
     function renderLeads() {
       const rows = pipelineUserId ? allLeads.filter((lead) => lead.claimed_by === pipelineUserId) : allLeads;
       $("leads").innerHTML = rows.map((lead) => `
         <tr>
-          <td><input type="checkbox" value="${lead.id}" /></td>
-          <td>${lead.customer_name}</td>
-          <td>${lead.state || ""}</td>
-          <td>${lead.stage}${lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : " · New Leads by Angi") : ""}${lead.needs_follow_up ? " · follow up" : ""}</td>
-          <td>${leadOwners[lead.claimed_by] || "—"}</td>
-          <td>${lead.follow_up_date || ""}</td>
-        </tr>`).join("") || `<tr><td colspan="6">No leads in this pipeline.</td></tr>`;
+          <td><input type="checkbox" value="${esc(lead.id)}" /></td>
+          <td>${esc(lead.customer_name)}</td>
+          <td>${esc(lead.state || "")}</td>
+          <td>${phoneButtons(lead)}</td>
+          <td>${esc(stageLabel(lead))}</td>
+          <td>${esc(leadOwners[lead.claimed_by] || "—")}</td>
+          <td>${esc(lead.follow_up_date || "")}</td>
+        </tr>`).join("") || `<tr><td colspan="7">No leads in this pipeline.</td></tr>`;
+      $("leads").querySelectorAll("[data-bad-phone]").forEach((btn) => {
+        btn.onclick = () => markBadPhone(btn);
+      });
+    }
+    function renderBadPhones(rows) {
+      const body = $("bad-phones");
+      if (!body) return;
+      body.innerHTML = rows.map((row) => `
+        <tr>
+          <td>${esc(row.name)}</td>
+          <td>${esc(row.phone)}</td>
+          <td>${row.leadMoved ? "Moved here — no numbers left" : esc(row.stage || "")}</td>
+          <td>${esc((row.badAt || "").replace("T", " ").slice(0, 16))}</td>
+        </tr>`).join("") || `<tr><td colspan="4">No bad phone numbers yet.</td></tr>`;
+    }
+    async function markBadPhone(btn) {
+      const name = btn.dataset.badName || "this lead";
+      const phone = btn.dataset.badPhone || "";
+      const only = btn.dataset.badOnly === "1";
+      const message = only
+        ? `Remove ${phone} from ${name}? This is the only number, so ${name} will move to Bad Phone Number.`
+        : `Remove ${phone} from ${name}? ${name} stays in the current list with the other numbers.`;
+      if (!window.confirm(message)) return;
+      await api("/leads/" + btn.dataset.badLead + "/bad-phone", { method: "POST", body: JSON.stringify({ phone }) });
+      $("msg").textContent = only ? `${name} moved to Bad Phone Number.` : `Removed ${phone} from ${name}.`;
+      load();
     }
     $("show-all").onclick = () => {
       pipelineUserId = "";
@@ -316,7 +363,7 @@
       const dupes = data.rows.filter((row) => row.duplicate).length;
       const bad = data.rows.filter((row) => row.error).length;
       $("preview-out").innerHTML = `<p>${data.rows.length} rows · ${dupes} already in the system · ${bad} need a fix.</p>` +
-        data.rows.slice(0, 12).map((row) => `<div>${row.name} · ${row.state || ""} · ${row.phone || "no phone"} ${row.duplicate ? "· duplicate" : ""} ${row.error || ""}</div>`).join("");
+        data.rows.slice(0, 12).map((row) => `<div>${esc(row.name)} · ${esc(row.state || "")} · ${esc((row.phones && row.phones.length ? row.phones.join(" · ") : row.phone) || "no phone")} ${row.duplicate ? "· duplicate" : ""} ${esc(row.error || "")}</div>`).join("");
     };
     $("commit").onclick = async () => {
       const result = await api("/admin/import/commit", { method: "POST", body: JSON.stringify({ csv: csvText, mapping: mapFields() }) });

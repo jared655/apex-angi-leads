@@ -20,6 +20,7 @@ export const UPLOADED_CLAIM_BATCH = 20;
 const UPLOADED_WHERE = `(lower(COALESCE(source, '')) = 'csv' OR lower(COALESCE(external_id, '')) LIKE 'csv-%')`;
 import { findUserById } from "./auth.ts";
 import { redactUnclaimedForReps } from "./flags.ts";
+import { activePhones, markStoredPhoneBad, saveLeadPhones } from "./phones.ts";
 import { trySendNoAnswerSms, type SmsResult } from "./quo.ts";
 import { captureAngiNotice, captureCustomerEmail } from "./sync/email.ts";
 import { queueSalesRepSync } from "./notionSalesRep.ts";
@@ -133,6 +134,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
       angiUrl: null,
       customerName: row.customer_name,
       phone: null,
+      phones: null,
       email: null,
       addressLine1: null,
       city: null,
@@ -173,6 +175,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
     angiUrl: owned ? row.angi_url : null,
     customerName: row.customer_name,
     phone: owned ? row.phone : null,
+    phones: owned ? activePhones(row.id, row.phone) : null,
     email: owned ? row.email : null,
     addressLine1: owned ? row.address_line1 : null,
     city: owned ? row.city : null,
@@ -322,6 +325,8 @@ export function insertNormalizedLead(input: NormalizedLead): { lead: LeadPublic;
     ts,
     ts
   );
+  const numbers = input.phones?.length ? input.phones : input.phone ? [input.phone] : [];
+  if (numbers.length) saveLeadPhones(id, numbers);
   addEvent(id, "imported", null, `Synced from ${input.source || "angi"}`);
   bumpSyncRevision();
   const lead = toPublicLead(getLead(id)!);
@@ -799,6 +804,41 @@ export function addNote(leadId: string, userId: string, note: string): LeadPubli
   bumpSyncRevision();
   emit({ type: "lead.updated", leadId });
   return toPublicLead(getLead(leadId)!, userId);
+}
+
+export function markLeadPhoneBad(
+  leadId: string,
+  userId: string,
+  rawPhone: string,
+  note?: string | null
+):
+  | { lead: LeadPublic; removedPhone: string; remaining: string[]; leadMoved: boolean }
+  | { error: string; status: number } {
+  const lead = getLead(leadId);
+  if (!lead) return { error: "Lead not found", status: 404 };
+  const marked = markStoredPhoneBad(leadId, lead.phone, rawPhone, userId);
+  if (!marked.ok) return marked;
+  const ts = nowIso();
+  const leadMoved = marked.remaining.length === 0;
+  if (leadMoved) {
+    db.prepare(
+      `UPDATE leads SET stage = 'bad_phone', phone = NULL, needs_follow_up = 0,
+         follow_up_at = NULL, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ?
+       WHERE id = ?`
+    ).run(ts, leadId);
+  } else {
+    db.prepare(`UPDATE leads SET phone = ?, updated_at = ? WHERE id = ?`).run(marked.remaining[0], ts, leadId);
+  }
+  const extra = note?.trim() ? ` — ${note.trim()}` : "";
+  addEvent(leadId, "bad_phone", userId, `Bad phone number: ${marked.removed}${extra}`);
+  bumpSyncRevision();
+  emit({ type: "lead.updated", leadId });
+  return {
+    lead: toPublicLead(getLead(leadId)!, userId, { full: true }),
+    removedPhone: marked.removed,
+    remaining: marked.remaining,
+    leadMoved,
+  };
 }
 
 export function inboxCounts(): { angi: number; uploaded: number; total: number } {

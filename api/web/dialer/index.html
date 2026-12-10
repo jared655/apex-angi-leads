@@ -11,7 +11,7 @@
   <link rel="manifest" href="/dialer/manifest.json" />
   <link rel="icon" href="/dialer/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/dialer/icon.svg" />
-  <link rel="stylesheet" href="/dialer/styles.css?v=2" />
+  <link rel="stylesheet" href="/dialer/styles.css?v=3" />
 </head>
 <body>
   <div class="toast" id="toast"></div>
@@ -161,6 +161,7 @@
       <div class="list-tabs" id="list-tabs" role="tablist">
         <button class="tab" type="button" data-list="calls_today" role="tab" aria-selected="false" title="Follow Ups scheduled for today, moved here every morning at 8:30">Calls for Today <span class="tab-count" id="count-calls_today">0</span></button>
         <button class="tab on" type="button" data-list="no_answer" role="tab" aria-selected="true">Didn't Answer <span class="tab-count" id="count-no_answer">0</span></button>
+        <button class="tab" type="button" data-list="bad_phone" role="tab" aria-selected="false" title="Numbers marked bad, and leads with no numbers left">Bad Phone Number <span class="tab-count" id="count-bad_phone">0</span></button>
         <button class="tab" type="button" data-list="follow_ups" role="tab" aria-selected="false">Follow Ups <span class="tab-count" id="count-follow_ups">0</span></button>
         <button class="tab" type="button" data-list="active" role="tab" aria-selected="false">Active <span class="tab-count" id="count-active">0</span></button>
         <button class="tab" type="button" data-list="sold" role="tab" aria-selected="false">Sold <span class="tab-count" id="count-sold">0</span></button>
@@ -287,7 +288,19 @@
     </div>
   </div>
 
-  <script src="/dialer/dial_helpers.js?v=2"></script>
-  <script src="/dialer/app.js?v=2"></script>
+  <div id="bad-phone-confirm" class="bad-phone-confirm hidden" role="dialog" aria-modal="true" aria-labelledby="bad-phone-title">
+    <div class="bad-phone-card">
+      <p class="status-pick-title" id="bad-phone-title">Mark this number bad?</p>
+      <p class="status-pick-sub" id="bad-phone-sub"></p>
+      <p class="err hidden" id="bad-phone-err"></p>
+      <div class="status-pick-btns">
+        <button class="btn btn-status-lost" type="button" id="bad-phone-confirm-btn">Confirm — Bad phone number</button>
+        <button class="btn btn-dark" type="button" id="bad-phone-cancel">Back</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/dialer/dial_helpers.js?v=3"></script>
+  <script src="/dialer/app.js?v=3"></script>
 </body>
 </html>

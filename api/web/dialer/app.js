@@ -69,7 +69,7 @@
   let knownNewIds = new Set();
   let statusBusy = false;
   let hardAction = null;
-  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
+  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
 
   function toast(msg, ms = 3200) {
     toastEl.textContent = msg;
@@ -268,24 +268,25 @@
     if (!el) return;
     const bucket = (s && s.bucketLabel) || "Lead";
     const lead = viewerLeadForCall();
-    const phone = (window.ApexDialHelpers && ApexDialHelpers.leadPhone(lead)) || (s && s.phone) || "";
-    if (phone && s && !s.limited && window.ApexDialHelpers) {
-      el.innerHTML = ApexDialHelpers.esc(bucket) + " · " + ApexDialHelpers.phoneDialButtonHtml(lead, state, dialFlags());
+    const phones = (window.ApexDialHelpers && ApexDialHelpers.leadPhones(lead)) || [];
+    if (phones.length && s && !s.limited && window.ApexDialHelpers) {
+      el.innerHTML = ApexDialHelpers.esc(bucket) + " · " + ApexDialHelpers.phoneLinesHtml(lead, state, dialFlags());
     } else {
-      el.textContent = [bucket, (s && s.limited) ? "" : phone].filter(Boolean).join(" · ");
+      el.textContent = [bucket, (s && s.limited) ? "" : phones.join(", ")].filter(Boolean).join(" · ");
     }
   }
   function updateViewerPhoneDials() {
     if (!viewerOpen() || !window.ApexDialHelpers) return;
     const lead = viewerLeadForCall();
     document.querySelectorAll("#lead-viewer .phone-dial").forEach((btn) => {
-      const ok = ApexDialHelpers.canStartManualCall(lead, state, dialFlags());
-      const label = ApexDialHelpers.callBlockLabel(lead, state, dialFlags());
+      const phone = btn.getAttribute("data-phone") || ApexDialHelpers.leadPhone(lead);
+      const one = Object.assign({}, lead, { phone: phone, e164: phone });
+      const ok = ApexDialHelpers.canStartManualCall(one, state, dialFlags());
+      const label = ApexDialHelpers.callBlockLabel(one, state, dialFlags());
       btn.disabled = !ok;
       btn.setAttribute("aria-disabled", ok ? "false" : "true");
       btn.classList.toggle("disabled", !ok);
       btn.title = label;
-      const phone = ApexDialHelpers.leadPhone(lead);
       btn.setAttribute("aria-label", ok && phone ? "Call " + phone : label);
     });
   }
@@ -863,9 +864,11 @@
       lists.no_answer || [],
       lists.follow_ups || [],
       lists.active || [],
+      lists.sold || [],
+      lists.lost || [],
       state.queue || []
     );
-    return all.find((l) => l && l.id === id) || null;
+    return all.find((l) => l && l.id === id) || (lists.bad_phone || []).find((l) => l && (l.leadId === id || l.id === id)) || null;
   }
   function cardSessionKey(current) {
     if (!current || !current.id) return null;
@@ -1243,7 +1246,7 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
@@ -1518,6 +1521,84 @@
       if (id) startManualCall(id);
     });
   }
+  let pendingBad = null;
+  function askBadPhone(btn) {
+    pendingBad = {
+      leadId: btn.getAttribute("data-bad-lead"),
+      phone: btn.getAttribute("data-bad-phone"),
+      name: btn.getAttribute("data-bad-name") || "this lead",
+      only: btn.getAttribute("data-bad-only") === "1",
+    };
+    const box = $("bad-phone-confirm");
+    const title = $("bad-phone-title");
+    const sub = $("bad-phone-sub");
+    const err = $("bad-phone-err");
+    if (err) err.classList.add("hidden");
+    if (title) title.textContent = "Mark " + pendingBad.phone + " as a bad phone number?";
+    if (sub) {
+      sub.textContent = pendingBad.only
+        ? "This is the only number on " + pendingBad.name + ". It will be removed and " + pendingBad.name + " will move to Bad Phone Number, out of the calling lists. No text is sent."
+        : "This removes " + pendingBad.phone + " from " + pendingBad.name + " and saves it under Bad Phone Number. " + pendingBad.name + " stays in this list with the other numbers. No text is sent.";
+    }
+    if (box) box.classList.remove("hidden");
+  }
+  function closeBadPhone() {
+    const box = $("bad-phone-confirm");
+    if (box) box.classList.add("hidden");
+    pendingBad = null;
+  }
+  async function submitBadPhone() {
+    const pending = pendingBad;
+    if (!pending || !pending.leadId || !pending.phone) return;
+    const err = $("bad-phone-err");
+    const btn = $("bad-phone-confirm-btn");
+    if (btn) btn.disabled = true;
+    try {
+      const snap = await api("/api/bad-phone", { method: "POST", body: JSON.stringify({ leadId: pending.leadId, phone: pending.phone }) });
+      state = snap;
+      const moved = !!(snap.badPhoneResult && snap.badPhoneResult.leadMoved);
+      closeBadPhone();
+      if (moved) {
+        toast((pending.name || "This lead") + " moved to Bad Phone Number. That was the only number.");
+        closeLeadViewer();
+      } else {
+        toast("Removed " + pending.phone + ". The other numbers are still on " + (pending.name || "this lead") + ".");
+        if (viewerOpen() && viewerSeed && viewerSeed.id === pending.leadId) {
+          try {
+            const r = await api("/api/lead/" + encodeURIComponent(pending.leadId), { method: "GET" });
+            viewerSeed = Object.assign({}, viewerSeed, {
+              card: r.card || null,
+              lead: r.lead || null,
+              bucket: r.bucket || viewerSeed.bucket,
+              bucketLabel: r.bucketLabel || viewerSeed.bucketLabel,
+              readOnly: !!r.readOnly,
+              limited: !!r.limited,
+            });
+            setViewerKicker();
+            viewerRenderActions();
+            viewerRenderBody();
+          } catch (_) {}
+        }
+      }
+      try { render(); } catch (_) {}
+    } catch (err2) {
+      if (err2.auth) return;
+      if (err) { err.textContent = err2.message || "Could not mark that number."; err.classList.remove("hidden"); }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  document.addEventListener("click", (e) => {
+    const bad = e.target.closest && e.target.closest("[data-bad-phone]");
+    if (!bad) return;
+    e.preventDefault();
+    e.stopPropagation();
+    askBadPhone(bad);
+  });
+  const badConfirm = $("bad-phone-confirm-btn");
+  const badCancel = $("bad-phone-cancel");
+  if (badConfirm) badConfirm.addEventListener("click", () => { void submitBadPhone(); });
+  if (badCancel) badCancel.addEventListener("click", closeBadPhone);
   let viewerDownOnBackdrop = false;
   if (viewerEl) {
     viewerEl.addEventListener("mousedown", (e) => { viewerDownOnBackdrop = e.target === viewerEl; });
@@ -1697,7 +1778,7 @@
       tab.classList.toggle("on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
     });
-    ["calls_today", "no_answer", "follow_ups", "active", "sold", "lost"].forEach((k) => {
+    ["calls_today", "no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
       const el = $("count-" + k);
       if (el) el.textContent = counts[k] != null ? counts[k] : (lists[k] || []).length;
     });
@@ -1710,12 +1791,14 @@
       ? `(${allInList.length}${autoCount !== allInList.length ? `, ${autoCount} in auto-dial` : ""})`
       : "";
     const sel = selectedId();
-    renderList($("queue-list"), allInList, (l) => leadItem(l, sel), dialList === "calls_today" ? "No follow-ups scheduled for today yet. Every morning at 8:30, today's Follow Ups move here." : "No leads in this list.");
+    renderList($("queue-list"), allInList, (l) => leadItem(l, sel), dialList === "bad_phone" ? "No bad phone numbers yet." : dialList === "calls_today" ? "No follow-ups scheduled for today yet. Every morning at 8:30, today's Follow Ups move here." : "No leads in this list.");
 
     const hint = $("tab-hint");
     const skipped = state.skippedLeads || [];
     const calledToday = (allInList || []).filter((l) => l && (l.alreadyDialedToday || l.skipReason === "already_called_today"));
-    if (hint) {
+    if (hint && dialList === "bad_phone") {
+      hint.textContent = "Numbers marked bad, with the person they came from. A lead stays where it is when other numbers remain. It moves here, out of the calling lists, only when the last number is marked bad. Start Dialer does not call this list.";
+    } else if (hint) {
       const base = (dialList === "calls_today" ? "Today's Follow Ups (moved here at 8:30 AM; any not called yet from earlier days stay until you call them). " : "") + "Start Dialer will work through this list once. People already called today stay in the list (greyed) and will not be auto-dialed again. Click a lead, then Call, to reach just them.";
       const parts = [];
       if (skipped.length) {
@@ -1964,13 +2047,15 @@
   function cardHtml(card, compact, opts) {
     if (!card) return "<p class='empty'>Loading client info…</p>";
     const notion = card.notion || {};
+    const phoneLead = Object.assign({}, card, { id: card.id || (opts && opts.leadId) || "" });
     const phoneCell = (opts && opts.dialable && window.ApexDialHelpers)
-      ? ApexDialHelpers.phoneDialButtonHtml(Object.assign({}, card, { id: card.id || (opts && opts.leadId) }), state, Object.assign({}, dialFlags(), opts.flags || {}))
+      ? ApexDialHelpers.phoneLinesHtml(phoneLead, state, Object.assign({}, dialFlags(), opts.flags || {}))
       : "";
+    const phoneText = (card.phones && card.phones.length) ? card.phones.join(", ") : card.phone;
     const rows = [
       (phoneCell
         ? `<div class="k">Phone</div><div class="v">${phoneCell}</div>`
-        : kv("Phone", card.phone)),
+        : kv("Phone", phoneText)),
       kv("Email", card.email),
       kv("Address", card.address),
       kv("State", card.state),
@@ -2241,9 +2326,11 @@
     if (fuList) {
       badges.push(`<button class="btn btn-status-na btn-fu-na" type="button" data-fu-no-answer="${esc(l.id)}" title="Keep in Follow Up, count this miss, and set the callback for the next business day. No text is sent.">No answer</button>`);
     }
-    const on = sel && l.id === sel ? " selected" : "";
+    if (l.badPhone) badges.push(`<span class="badge block">${l.leadMoved ? "No numbers left" : "Removed number"}</span>`);
+    const openId = l.leadId || l.id;
+    const on = sel && (l.id === sel || l.leadId === sel) ? " selected" : "";
     const done = (l.alreadyDialedToday || l.skipReason === "already_called_today") ? " done" : "";
-    return `<div class="item selectable${on}${done}" data-lead-id="${esc(l.id)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${badges.join(" ")}</div></div></div>`;
+    return `<div class="item selectable${on}${done}" data-lead-id="${esc(openId)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${badges.join(" ")}</div></div></div>`;
   }
 
   function newLeadItem(l, sel) {

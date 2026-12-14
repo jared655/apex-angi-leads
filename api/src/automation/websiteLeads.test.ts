@@ -132,7 +132,7 @@ assert(mail.labelAdds.at(-1)?.key !== "<W-fail2@mail>", "failed send is not labe
 assert(renderAutoReply("").startsWith("Hi there,"), "fallback greeting");
 
 // ================= misc =================
-assert((await runWebsiteLeadsJob({ mode: "off", deps: deps() })).skipped === "mode off", "off mode");
+assert((await runWebsiteLeadsJob({ mode: "off", dialer: false, deps: deps() })).skipped === "mode off", "off mode");
 const noGmail = await runWebsiteLeadsJob({ mode: "log", deps: { ...deps(), mail: null } });
 assert(noGmail.skipped === "gmail not configured", "missing Gmail secret skips safely");
 mail.messages = [leadMail({ leadId: "N1", name: "Nan Notion", email: "nan@homemail.net", phone: "5125550701", projectType: "Addition", date: IN_WINDOW_LEAD })];

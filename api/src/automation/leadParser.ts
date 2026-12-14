@@ -11,6 +11,9 @@ export type ParsedLead = {
   squareFootage: string | null;
   formLocation: string | null;
   sourcePage: string | null;
+  landingPage: string | null;
+  firstTouch: string | null;
+  lastTouch: string | null;
   details: string | null;
 };
 
@@ -24,6 +27,9 @@ const FIELDS: Record<string, keyof ParsedLead> = {
   "square footage": "squareFootage",
   "form location": "formLocation",
   "source page": "sourcePage",
+  "landing page": "landingPage",
+  "first touch": "firstTouch",
+  "last touch": "lastTouch",
 };
 
 function clean(v: string | undefined): string | null {
@@ -45,6 +51,9 @@ export function parseLeadBody(text: string): ParsedLead {
     squareFootage: null,
     formLocation: null,
     sourcePage: null,
+    landingPage: null,
+    firstTouch: null,
+    lastTouch: null,
     details: null,
   };
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");

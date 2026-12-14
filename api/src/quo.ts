@@ -89,6 +89,11 @@ export function uploadedNoAnswerMessageBody(customerName: string | null | undefi
   return renderTemplate("uploaded_no_answer", { first, rep: repName || "Jared" });
 }
 
+export function websiteNoAnswerMessageBody(customerName: string | null | undefined, repName = "Jared"): string {
+  const first = firstNameForText(customerName) || "there";
+  return renderTemplate("website_no_answer", { first, rep: repName || "Jared" });
+}
+
 export function firstContactMessageBody(customerName: string | null | undefined, repName = "Jared"): string {
   const first = firstNameForText(customerName) || "there";
   const override = process.env.QUO_FIRST_CONTACT_MESSAGE?.trim();
@@ -161,6 +166,8 @@ export async function trySendNoAnswerSms(opts: {
   repName?: string;
   /** Uploaded (admin CSV) leads get their own permit-lead text instead of the Angi text. */
   uploaded?: boolean;
+  /** Website-form leads get the website missed-call text. */
+  website?: boolean;
 }): Promise<SmsResult> {
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) {
@@ -189,9 +196,12 @@ export async function trySendNoAnswerSms(opts: {
   }
   // Text B (chosen 2026-12-02) is the missed-call text for Angi Didn't Answer / voicemail sends.
   // Uploaded leads (chosen 2026-12-04) get the permit-lead sales text instead.
+  // Website leads (2026-12-14) get the website missed-call text.
   const content = opts.uploaded
     ? uploadedNoAnswerMessageBody(opts.customerName, named || "Jared")
-    : firstContactMessageBody(opts.customerName, named || "Jared");
+    : opts.website
+      ? websiteNoAnswerMessageBody(opts.customerName, named || "Jared")
+      : firstContactMessageBody(opts.customerName, named || "Jared");
   const result = await sendQuoSms({ from, to, content });
   if (result.ok) {
     return { status: "sent", detail: `SMS sent from ${from} to ${to}` };

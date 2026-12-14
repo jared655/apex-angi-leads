@@ -49,6 +49,7 @@ import {
   listNoAnswer,
   listUnclaimed,
   listUploaded,
+  listWebsite,
   markLeadPhoneBad,
   restoreBadPhone,
   markLost,
@@ -85,6 +86,8 @@ import { runScheduledFollowUps, startFollowUpScheduler } from "./followUpSms.ts"
 import { startSalesRepSync } from "./notionSalesRep.ts";
 import { automationStatus, startAutomationJobs } from "./automation/index.ts";
 import { runWebsiteLeadsJob } from "./automation/websiteLeads.ts";
+import { ingestWebsiteLeadEmail, websiteDialerEnabled, websiteIngestStatus } from "./websiteInbox.ts";
+import { timingSafeEqual } from "node:crypto";
 import { runIcTextJob } from "./automation/icText.ts";
 import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.ts";
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
@@ -168,6 +171,8 @@ app.get("/health", (c) =>
     unclaimed: inboxCount(),
     unclaimedAngi: inboxCounts().angi,
     unclaimedUploaded: inboxCounts().uploaded,
+    unclaimedWebsite: inboxCounts().website,
+    websiteLeads: websiteIngestStatus(),
     angi: angiStatus(),
     dialerState: true,
     flags: flagSnapshot(),
@@ -236,15 +241,26 @@ app.get("/leads/sync-state", (c) => {
   const counts = inboxCounts();
   return c.json({
     revision: getSyncRevision(),
-    unclaimed: counts.angi,
+    // Older clients list website leads with Angi (GET /leads/unclaimed), so their count includes them.
+    unclaimed: counts.angi + counts.website,
+    unclaimedAngi: counts.angi,
     unclaimedUploaded: counts.uploaded,
+    unclaimedWebsite: counts.website,
   });
 });
 
+// Website leads stay in this list for the office desktop dialer and the phone app, which do not have a
+// website inbox yet; each lead carries inbox: "website". ?inbox=angi returns Angi leads only.
 app.get("/leads/unclaimed", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
-  return c.json({ leads: listUnclaimed(user.id) });
+  return c.json({ leads: listUnclaimed(user.id, { includeWebsite: c.req.query("inbox") !== "angi" }) });
+});
+
+app.get("/leads/website", (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  return c.json({ leads: listWebsite(user.id) });
 });
 
 app.get("/leads/uploaded", (c) => {
@@ -620,6 +636,53 @@ app.post("/webhooks/angi", async (c) => {
   if (!leads.length) return c.json({ error: "Unrecognized Angi payload" }, 400);
   const result = await ingestLeads(leads, "import");
   return c.json(result);
+});
+
+function keyMatches(provided: string | undefined, expected: string): boolean {
+  const a = Buffer.from(provided || "");
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Website form leads -> New Leads by Website. Fed by a routine that reads the
+ * "New Apex Drafting lead:" emails. Auth: x-api-key (or Bearer) = WEBSITE_LEAD_INGEST_KEY, or an admin login.
+ * Body: one email { text, subject?, from?, messageId?, receivedAt? } or { emails: [ ... ] }. Idempotent.
+ */
+app.post("/webhooks/website-lead", async (c) => {
+  const expected = process.env.WEBSITE_LEAD_INGEST_KEY?.trim();
+  const provided = c.req.header("x-api-key") || c.req.header("authorization")?.replace(/^Bearer /i, "");
+  let ok = Boolean(expected && keyMatches(provided?.trim(), expected));
+  if (!ok) {
+    const user = currentUser(c);
+    ok = Boolean(user && !denyAdmin(user.id));
+  }
+  if (!ok) return c.json({ error: expected ? "Invalid key" : "Set WEBSITE_LEAD_INGEST_KEY to enable this webhook" }, 401);
+  if (!websiteDialerEnabled()) return c.json({ error: "WEBSITE_LEADS_DIALER is off" }, 503);
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") return c.json({ error: "JSON body required" }, 400);
+  const list = (Array.isArray(body.emails) ? body.emails : [body]) as Array<Record<string, unknown>>;
+  if (list.length > 100) return c.json({ error: "At most 100 emails per call" }, 400);
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  const results = list.map((e) => {
+    const text = str(e.text) || str(e.body);
+    if (!text) return { status: "not_a_lead" as const, detail: "text is required" };
+    try {
+      return ingestWebsiteLeadEmail({
+        text,
+        subject: str(e.subject),
+        from: str(e.from),
+        messageKey: str(e.messageId) || str(e.id),
+        receivedAt: str(e.receivedAt) || str(e.date),
+        via: "webhook",
+      });
+    } catch (err) {
+      return { status: "error" as const, detail: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  const counts: Record<string, number> = {};
+  for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  return c.json({ ok: true, counts, results });
 });
 
 app.post("/sync/angi", async (c) => {

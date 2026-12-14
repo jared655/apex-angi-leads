@@ -69,7 +69,7 @@
   let knownNewIds = new Set();
   let statusBusy = false;
   let hardAction = null;
-  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
+  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", website_no_answer: "Website Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
 
   function toast(msg, ms = 3200) {
     toastEl.textContent = msg;
@@ -385,6 +385,8 @@
   $("new-leads-list").addEventListener("click", onNewInboxClick);
   const uploadedList = $("uploaded-leads-list");
   if (uploadedList) uploadedList.addEventListener("click", onNewInboxClick);
+  const websiteList = $("website-leads-list");
+  if (websiteList) websiteList.addEventListener("click", onNewInboxClick);
   const takeUploaded = $("take-uploaded");
   if (takeUploaded) takeUploaded.addEventListener("click", () => claimUploadedBatch());
 
@@ -881,6 +883,7 @@
       lists.calls_today || [],
       lists.no_answer || [],
       lists.uploaded_no_answer || [],
+      lists.website_no_answer || [],
       lists.follow_ups || [],
       lists.active || [],
       lists.sold || [],
@@ -1080,7 +1083,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const fromLists = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.website_no_answer || [], lists.follow_ups || [], lists.active || [])
       .find((l) => l && l.id === sel);
     const lead = fromLists || (current && current.id === sel && current.listName !== "unclaimed" && current.stage !== "unclaimed" ? current : null);
     const hide = !lead || lead.listName === "unclaimed" || lead.stage === "unclaimed" || lead.doNotContact && false;
@@ -1137,7 +1140,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const lead = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.website_no_answer || [], lists.follow_ups || [], lists.active || [])
       .find((l) => l && l.id === sel) || (state && state.current);
     if (neverTextLead(lead)) {
       toast(neverTextToast(lead));
@@ -1265,13 +1268,13 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", website_no_answer: "Website Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
   function openLeadFromList(id) {
     if (!id || !state) return;
-    const lead = leadById(id) || ((state.lists && state.lists.unclaimed) || []).find((l) => l && l.id === id) || ((state.lists && state.lists.uploaded) || []).find((l) => l && l.id === id) || null;
+    const lead = leadById(id) || ((state.lists && state.lists.unclaimed) || []).find((l) => l && l.id === id) || ((state.lists && state.lists.uploaded) || []).find((l) => l && l.id === id) || ((state.lists && state.lists.website) || []).find((l) => l && l.id === id) || null;
     const liveCallLead = !!(state.current && state.current.id === id && (
       outboundPopPhases(state) || state.singleCall || state.awaitingStatus
     ));
@@ -1286,7 +1289,7 @@
       name: (lead && lead.name) || "Lead",
       bucket,
       bucketLabel: BUCKET_LABEL[bucket] || bucket,
-      readOnly: bucket === "unclaimed" || bucket === "uploaded",
+      readOnly: bucket === "unclaimed" || bucket === "uploaded" || bucket === "website",
       pub: lead || null,
     });
   }
@@ -1340,7 +1343,7 @@
     const data = s.card || s.lead || s.pub || null;
     let h = "";
     if (s.limited) {
-      const inboxName = s.bucket === "uploaded" ? "Uploaded Leads" : "New Leads by Angi";
+      const inboxName = s.bucket === "uploaded" ? "Uploaded Leads" : s.bucket === "website" ? "New Leads by Website" : "New Leads by Angi";
       h = `<div class="section"><h3>${esc(inboxName)}</h3><p class="notes">${esc(s.name || "This lead")}${s.lead && s.lead.state ? " · " + esc(s.lead.state) : ""}</p><p class="empty">Claim this lead from ${esc(inboxName)} to see their phone number and project details.</p></div>`;
     } else if (data) {
       h = cardHtml(data, false, { dialable: true });
@@ -1875,7 +1878,7 @@
       tab.classList.toggle("on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
     });
-    ["calls_today", "no_answer", "uploaded_no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
+    ["calls_today", "no_answer", "uploaded_no_answer", "website_no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
       const el = $("count-" + k);
       if (el) el.textContent = counts[k] != null ? counts[k] : (lists[k] || []).length;
     });
@@ -1924,6 +1927,11 @@
     renderList($("uploaded-leads-list"), uploaded, (l) => newLeadItem(l, sel), "No uploaded leads right now.");
     const takeBtn = $("take-uploaded");
     if (takeBtn) takeBtn.disabled = !uploaded.length || statusBusy;
+    const website = lists.website || [];
+    const wc = $("website-leads-count");
+    if (wc) wc.textContent = website.length ? `(${website.length})` : "";
+    const wl = $("website-leads-list");
+    if (wl) renderList(wl, website, (l) => newLeadItem(l, sel), "No website leads right now.");
     maybeAlertNewLeads(state.newUnclaimed || []);
 
     // Dock Call button — this lead only, no auto-advance
@@ -2435,7 +2443,8 @@
     const st = (l.state || "").trim();
     const stClass = st ? "st" : "st unknown";
     const stLabel = st || "—";
-    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div><span class="${stClass}">${esc(stLabel)}</span></div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
+    const noPhone = l.noPhone ? '<span class="badge block" title="No phone number on the form. Email only; the dialer will not call this lead.">No phone</span>' : "";
+    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div><span class="${stClass}">${esc(stLabel)}</span>${noPhone}</div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
   }
 
   function maybeAlertNewLeads(arrivals) {

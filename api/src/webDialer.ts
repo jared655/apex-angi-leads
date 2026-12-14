@@ -6,11 +6,13 @@ import {
   claimUploadedLeads,
   getLead,
   isUploadedLead,
+  isWebsiteLead,
   listArchive,
   listMine,
   listNoAnswer,
   listUnclaimed,
   listUploaded,
+  listWebsite,
   markLeadPhoneBad,
   restoreBadPhone,
   toPublicLead,
@@ -44,6 +46,10 @@ export type DialerLead = {
   lastNote?: string | null;
   manualCallOk?: boolean;
   doNotContact?: boolean;
+  /** No usable phone (email-only website lead). Shown flagged; never dialed. */
+  noPhone?: boolean;
+  skipReason?: string;
+  inbox?: string;
   recentMessages?: Array<{ direction?: string; text?: string; at?: string; kind?: string }>;
 };
 
@@ -102,6 +108,8 @@ const BUCKET_LABEL: Record<string, string> = {
   unclaimed: "New Leads by Angi",
   uploaded: "Uploaded Leads",
   uploaded_no_answer: "Uploaded Didn't Answer",
+  website: "New Leads by Website",
+  website_no_answer: "Website Didn't Answer",
   sold: "Sold",
   lost: "Lost",
   bad_phone: "Bad Phone Number",
@@ -116,6 +124,8 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
       listName,
       stage: "unclaimed",
       manualCallOk: false,
+      inbox: lead.inbox,
+      ...(lead.noPhone ? { noPhone: true } : {}),
     };
   }
   const note = lead.events?.find((event) => event.note)?.note || null;
@@ -139,6 +149,8 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     lastNote: note,
     manualCallOk: Boolean(normalizePhone(phone)),
     doNotContact: false,
+    inbox: lead.inbox,
+    ...(normalizePhone(phone) ? {} : { noPhone: true, skipReason: "no_phone" }),
   };
 }
 
@@ -152,9 +164,11 @@ export function dialerLists(userId: string) {
   return {
     unclaimed: listUnclaimed(userId).map((lead) => mapLead(lead, "unclaimed", true)),
     uploaded: listUploaded(userId).map((lead) => mapLead(lead, "uploaded", true)),
+    website: listWebsite(userId).map((lead) => mapLead(lead, "website", true)),
     calls_today: today,
-    no_answer: noAnswerAll.filter((lead) => lead.inbox !== "upload").map((lead) => mapLead(lead, "no_answer", false)),
+    no_answer: noAnswerAll.filter((lead) => lead.inbox === "angi").map((lead) => mapLead(lead, "no_answer", false)),
     uploaded_no_answer: noAnswerAll.filter((lead) => lead.inbox === "upload").map((lead) => mapLead(lead, "uploaded_no_answer", false)),
+    website_no_answer: noAnswerAll.filter((lead) => lead.inbox === "website").map((lead) => mapLead(lead, "website_no_answer", false)),
     follow_ups: follow,
     active,
     sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),
@@ -305,7 +319,7 @@ export async function webDialerLead(userId: string, leadId: string) {
     row.stage === "bad_phone"
       ? "bad_phone"
       : row.stage === "unclaimed"
-        ? isUploadedLead(row) ? "uploaded" : "unclaimed"
+        ? isUploadedLead(row) ? "uploaded" : isWebsiteLead(row) ? "website" : "unclaimed"
         : "active";
   const lead = mapLead(pub, listName, limited || row.stage === "unclaimed");
   const card = limited ? lead : await cardFor(userId, lead);

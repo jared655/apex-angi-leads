@@ -1,7 +1,7 @@
 export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost" | "bad_phone";
 
 /** Which new-leads inbox an unclaimed lead belongs to. Claimed leads keep the value for where they came from. */
-export type LeadInbox = "angi" | "upload";
+export type LeadInbox = "angi" | "upload" | "website";
 
 export type UserRole = "admin" | "rep";
 export type UserStatus = "pending" | "active" | "disabled";
@@ -129,6 +129,8 @@ export type LeadPublic = {
   interview: InterviewItem[] | null;
   source: string;
   inbox: LeadInbox;
+  /** True when the lead has no usable phone number (for example an email-only website lead). Never dialed. */
+  noPhone?: boolean;
   callId: string | null;
   stage: LeadStage;
   claimedBy: string | null;

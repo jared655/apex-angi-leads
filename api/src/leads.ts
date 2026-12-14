@@ -10,14 +10,34 @@ export function isUploadedLead(row: { source?: string | null; external_id?: stri
   return source === "csv" || external.startsWith("csv-");
 }
 
-export function leadInbox(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): LeadInbox {
-  return isUploadedLead(row) ? "upload" : "angi";
+/**
+ * Website contact-form leads (the "New Apex Drafting lead:" emails). Matched on source only:
+ * "web-" external ids are already used elsewhere (web dialer tests), so they are not a signal.
+ */
+export function isWebsiteLead(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): boolean {
+  if (isUploadedLead(row)) return false;
+  return (row.source || "").trim().toLowerCase() === "website";
 }
+
+export function leadInbox(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): LeadInbox {
+  if (isUploadedLead(row)) return "upload";
+  if (isWebsiteLead(row)) return "website";
+  return "angi";
+}
+
+/** Bucket names for each inbox, used in events and the admin site. */
+export const INBOX_LABEL: Record<LeadInbox, string> = {
+  angi: "New Leads by Angi",
+  upload: "Uploaded Leads",
+  website: "New Leads by Website",
+};
 
 /** How many uploaded leads one Take 20 action claims. */
 export const UPLOADED_CLAIM_BATCH = 20;
 
 const UPLOADED_WHERE = `(lower(COALESCE(source, '')) = 'csv' OR lower(COALESCE(external_id, '')) LIKE 'csv-%')`;
+/** Website leads; uploaded wins when a row somehow matches both (same order as leadInbox). */
+const WEBSITE_WHERE = `(NOT ${UPLOADED_WHERE} AND lower(TRIM(COALESCE(source, ''))) = 'website')`;
 import { findUserById } from "./auth.ts";
 import { redactUnclaimedForReps } from "./flags.ts";
 import { activePhones, getStoredPhone, markStoredPhoneBad, reactivateStoredPhone, saveLeadPhones } from "./phones.ts";
@@ -147,6 +167,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
       interview: null,
       source: row.source,
       inbox: leadInbox(row),
+      noPhone: activePhones(row.id, row.phone).length === 0,
       callId: null,
       stage: row.stage,
       claimedBy: null,
@@ -188,6 +209,7 @@ export function toPublicLead(row: LeadRow, viewerId?: string, opts?: { full?: bo
     interview: owned ? interview : null,
     source: row.source,
     inbox: leadInbox(row),
+    noPhone: activePhones(row.id, row.phone).length === 0,
     callId: owned ? extractCallId(row.raw_json) : null,
     stage: row.stage,
     claimedBy: row.claimed_by,
@@ -214,11 +236,24 @@ export function getLeadByExternalId(externalId: string): LeadRow | undefined {
   return db.prepare("SELECT * FROM leads WHERE external_id = ?").get(externalId) as LeadRow | undefined;
 }
 
-export function listUnclaimed(viewerId?: string): LeadPublic[] {
+/**
+ * New Leads by Angi. Website leads have their own inbox; `includeWebsite` keeps them in this list
+ * for older clients (office desktop dialer, phone app) that only know the Angi and Uploaded inboxes.
+ */
+export function listUnclaimed(viewerId?: string, opts?: { includeWebsite?: boolean }): LeadPublic[] {
+  const websiteFilter = opts?.includeWebsite ? "" : ` AND NOT ${WEBSITE_WHERE}`;
   const rows = db
     .prepare(
-      `SELECT * FROM leads WHERE stage = 'unclaimed' AND NOT ${UPLOADED_WHERE} ORDER BY created_at DESC, id DESC`
+      `SELECT * FROM leads WHERE stage = 'unclaimed' AND NOT ${UPLOADED_WHERE}${websiteFilter} ORDER BY created_at DESC, id DESC`
     )
+    .all() as LeadRow[];
+  return rows.map((row) => toPublicLead(row, viewerId));
+}
+
+/** New Leads by Website: unclaimed leads from the website contact form. */
+export function listWebsite(viewerId?: string): LeadPublic[] {
+  const rows = db
+    .prepare(`SELECT * FROM leads WHERE stage = 'unclaimed' AND ${WEBSITE_WHERE} ORDER BY created_at DESC, id DESC`)
     .all() as LeadRow[];
   return rows.map((row) => toPublicLead(row, viewerId));
 }
@@ -784,6 +819,7 @@ export async function markNoAnswer(
     customerName: lead.customer_name,
     firstContact,
     uploaded: isUploadedLead(lead),
+    website: isWebsiteLead(lead),
   });
   const smsEventType =
     sms.status === "sent" ? "sms_sent" : sms.status === "failed" ? "sms_failed" : "sms_skipped";
@@ -904,12 +940,15 @@ export function restoreBadPhone(
   return { lead: toPublicLead(getLead(lead.id)!, userId, { full: true }), restoredPhone: stored.phone, leadRestored, stage };
 }
 
-export function inboxCounts(): { angi: number; uploaded: number; total: number } {
+export function inboxCounts(): { angi: number; uploaded: number; website: number; total: number } {
   const uploaded = db
     .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${UPLOADED_WHERE}`)
     .get() as { n: number };
+  const website = db
+    .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${WEBSITE_WHERE}`)
+    .get() as { n: number };
   const total = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
-  return { uploaded: uploaded.n, total: total.n, angi: total.n - uploaded.n };
+  return { uploaded: uploaded.n, website: website.n, total: total.n, angi: total.n - uploaded.n - website.n };
 }
 
 export function inboxCount(): number {

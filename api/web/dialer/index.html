@@ -159,10 +159,20 @@
         <div class="list" id="uploaded-leads-list"><div class="empty">No uploaded leads right now.</div></div>
       </div>
 
+      <div class="panel new-leads website-leads" id="website-leads-panel">
+        <div class="panel-head">
+          <h3>New Leads by Website <span id="website-leads-count"></span></h3>
+          <span class="quiet">Website contact-form leads — name and state until claimed</span>
+        </div>
+        <p class="quiet website-hint">Leads flagged "No phone" only gave an email. You can claim them, but the dialer will not call them.</p>
+        <div class="list" id="website-leads-list"><div class="empty">No website leads right now.</div></div>
+      </div>
+
       <div class="list-tabs" id="list-tabs" role="tablist">
         <button class="tab" type="button" data-list="calls_today" role="tab" aria-selected="false" title="Follow Ups scheduled for today, moved here every morning at 8:30">Calls for Today <span class="tab-count" id="count-calls_today">0</span></button>
         <button class="tab on" type="button" data-list="no_answer" role="tab" aria-selected="true">Didn't Answer <span class="tab-count" id="count-no_answer">0</span></button>
         <button class="tab" type="button" data-list="uploaded_no_answer" role="tab" aria-selected="false" title="Uploaded leads you marked Didn't Answer">Uploaded Didn't Answer <span class="tab-count" id="count-uploaded_no_answer">0</span></button>
+        <button class="tab" type="button" data-list="website_no_answer" role="tab" aria-selected="false" title="Website leads you marked Didn't Answer">Website Didn't Answer <span class="tab-count" id="count-website_no_answer">0</span></button>
         <button class="tab" type="button" data-list="bad_phone" role="tab" aria-selected="false" title="Numbers marked bad, and leads with no numbers left">Bad Phone Number <span class="tab-count" id="count-bad_phone">0</span></button>
         <button class="tab" type="button" data-list="follow_ups" role="tab" aria-selected="false">Follow Ups <span class="tab-count" id="count-follow_ups">0</span></button>
         <button class="tab" type="button" data-list="active" role="tab" aria-selected="false">Active <span class="tab-count" id="count-active">0</span></button>

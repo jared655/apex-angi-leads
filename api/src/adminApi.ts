@@ -1,7 +1,7 @@
 import { parse } from "csv-parse/sync";
 import { randomUUID } from "node:crypto";
 import { db, nowIso } from "./db.ts";
-import { inboxCounts, insertNormalizedLead, isUploadedLead } from "./leads.ts";
+import { INBOX_LABEL, inboxCounts, insertNormalizedLead, leadInbox } from "./leads.ts";
 import { activePhones, collectPhones, isPhoneHeader, knownPhoneKeys, phoneKey } from "./phones.ts";
 import { listTemplates, updateTemplate } from "./templates.ts";
 import { setInviteCode } from "./backfill.ts";
@@ -179,6 +179,7 @@ export function adminOverview() {
     unclaimed: counts.total,
     unclaimedAngi: counts.angi,
     unclaimedUploaded: counts.uploaded,
+    unclaimedWebsite: counts.website,
     templates: listTemplates(),
   };
 }
@@ -210,7 +211,7 @@ export function reassignLead(leadId: string, toUserId: string | null, actorId: s
     actorId,
     toUserId
       ? `Reassigned to ${toUserId}`
-      : `Returned to ${isUploadedLead(lead) ? "Uploaded Leads" : "New Leads by Angi"}`,
+      : `Returned to ${INBOX_LABEL[leadInbox(lead)]}`,
     ts
   );
   return { ok: true };
@@ -247,12 +248,10 @@ export function listAllLeads(limit = 500) {
   return rows.map((row) => ({
     ...row,
     phones: activePhones(row.id, row.phone),
-    inbox: isUploadedLead({
+    inbox: leadInbox({
       source: row.source == null ? null : String(row.source),
       external_id: row.external_id == null ? null : String(row.external_id),
-    })
-      ? "upload"
-      : "angi",
+    }),
   }));
 }
 

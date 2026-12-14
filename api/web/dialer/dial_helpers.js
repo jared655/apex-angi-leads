@@ -41,7 +41,7 @@
   function isUnclaimed(lead, flags) {
     if (flags && flags.limited) return true;
     if (!lead) return false;
-    return lead.listName === "unclaimed" || lead.listName === "uploaded" || lead.stage === "unclaimed" || lead.bucket === "unclaimed" || lead.bucket === "uploaded";
+    return lead.listName === "unclaimed" || lead.listName === "uploaded" || lead.listName === "website" || lead.stage === "unclaimed" || lead.bucket === "unclaimed" || lead.bucket === "uploaded" || lead.bucket === "website";
   }
 
   function isReadOnly(lead, flags) {

@@ -33,6 +33,9 @@ export const NO_ANSWER_BODY =
 export const UPLOADED_NO_ANSWER_BODY =
   "Hi {first}, this is {rep} with APEX Drafting. We received your information from the building department regarding your recent permit. We specialize in permit-ready drafting and design, and we'd be glad to help you move your project forward. Do you currently have someone handling your plans, or would you like us to put together a quote for you?";
 
+export const WEBSITE_NO_ANSWER_BODY =
+  "Hi {first}, it's {rep} with APEX Drafting. I tried reaching you about the project request you sent through our website, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.";
+
 export const APP_INVITE_BODY =
   "Hi {name}, here's your APEX Leads app download: {link} Your invite code is {code}. On a computer, open the dialer: {dialer_link}";
 
@@ -93,6 +96,7 @@ export function ensureTemplates(): void {
   insert.run("follow_up", FOLLOW_UP_BODY, ts);
   insert.run("no_answer", NO_ANSWER_BODY, ts);
   insert.run("uploaded_no_answer", UPLOADED_NO_ANSWER_BODY, ts);
+  insert.run("website_no_answer", WEBSITE_NO_ANSWER_BODY, ts);
   insert.run("app_invite", APP_INVITE_BODY, ts);
   db.prepare(
     `UPDATE message_templates SET body = ?, updated_at = ?

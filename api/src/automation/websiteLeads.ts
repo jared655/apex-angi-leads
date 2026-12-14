@@ -19,6 +19,7 @@ import { gmailCredsFromEnv, ImapMailSource, labelPresent, SmtpMailSender, type M
 import { createWebsiteRow, decideDuplicate, notionCfgFromEnv, type NotionCfg } from "./notionPipeline.ts";
 import { notifyFlags } from "./notify.ts";
 import { logEvent } from "./store.ts";
+import { ingestWebsiteLeadEmail, websiteDialerEnabled, type WebsiteIngestStatus } from "../websiteInbox.ts";
 import { AUTO_REPLY_CC, AUTO_REPLY_FROM_NAME, AUTO_REPLY_SUBJECT, firstNameOf, renderAutoReply } from "./templates.ts";
 
 type Fetch = typeof fetch;
@@ -93,6 +94,8 @@ export type WebsiteRunSummary = {
   examined: number;
   processed: number;
   outcomes: LeadOutcome[];
+  /** New Leads by Website: what each examined email did in the dialer (WEBSITE_LEADS_DIALER). */
+  dialer?: Partial<Record<WebsiteIngestStatus | "error", number>>;
 };
 
 const FINAL_REPLY = new Set(["sent", "held_canned", "skipped_spam", "already_replied", "skipped_stale", "failed", "sending"]);
@@ -103,10 +106,14 @@ function errText(err: unknown): string {
 
 let inFlight = false;
 
-export async function runWebsiteLeadsJob(opts: { mode?: JobMode; deps?: Partial<WebsiteDeps> } = {}): Promise<WebsiteRunSummary> {
+export async function runWebsiteLeadsJob(opts: { mode?: JobMode; deps?: Partial<WebsiteDeps>; dialer?: boolean } = {}): Promise<WebsiteRunSummary> {
   const mode = opts.mode ?? websiteLeadsMode();
+  // The dialer feed is separate from the Notion/auto-reply mode, so turning the auto-reply off
+  // (WEBSITE_LEADS_MODE=off) does not stop website leads from reaching the dialer.
+  const dialerOn = opts.dialer ?? websiteDialerEnabled();
   const summary: WebsiteRunSummary = { mode, examined: 0, processed: 0, outcomes: [] };
-  if (mode === "off") return { ...summary, skipped: "mode off" };
+  if (dialerOn) summary.dialer = {};
+  if (mode === "off" && !dialerOn) return { ...summary, skipped: "mode off" };
   if (inFlight) return { ...summary, skipped: "already running" };
   const deps: WebsiteDeps = { ...defaultWebsiteDeps(), ...opts.deps };
   if (!deps.mail) {
@@ -127,6 +134,17 @@ export async function runWebsiteLeadsJob(opts: { mode?: JobMode; deps?: Partial<
       .sort((a, b) => a.date.getTime() - b.date.getTime());
     summary.examined = leads.length;
     for (const msg of leads) {
+      if (dialerOn) {
+        try {
+          const d = ingestWebsiteLeadEmail({ text: msg.text, subject: msg.subject, from: msg.from, messageKey: msg.key, receivedAt: msg.date.toISOString(), via: "imap" });
+          summary.dialer![d.status] = (summary.dialer![d.status] ?? 0) + 1;
+          if (d.status === "created") logEvent({ job: JOB, mode, level: "did", event: "dialer_lead_created", ref: d.leadKey ?? msg.key, detail: { name: d.name, noPhone: d.noPhone } });
+        } catch (err) {
+          summary.dialer!.error = (summary.dialer!.error ?? 0) + 1;
+          logEvent({ job: JOB, mode, level: "error", event: "dialer_ingest_failed", ref: msg.key, detail: errText(err) });
+        }
+      }
+      if (mode === "off") continue;
       try {
         const outcome = await processLead(msg, mode, deps);
         if (outcome) {
@@ -306,8 +324,8 @@ let scheduled = false;
 export function startWebsiteLeadsScheduler(): void {
   if (scheduled) return;
   const mode = websiteLeadsMode();
-  if (mode === "off") {
-    console.log("[website-leads] mode off; scheduler not armed");
+  if (mode === "off" && !websiteDialerEnabled()) {
+    console.log("[website-leads] mode off and dialer feed off; scheduler not armed");
     return;
   }
   scheduled = true;
@@ -318,5 +336,5 @@ export function startWebsiteLeadsScheduler(): void {
     },
     { timezone: TIME_ZONE, name: "website-leads" }
   );
-  console.log(`[website-leads] armed every 15 min (mode=${mode})`);
+  console.log(`[website-leads] armed every 15 min (mode=${mode}, dialer=${websiteDialerEnabled() ? "on" : "off"})`);
 }

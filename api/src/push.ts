@@ -21,7 +21,7 @@ export async function notifyNewLead(lead: LeadPublic): Promise<void> {
     messages.push({
       to: token,
       sound: "default",
-      title: lead.inbox === "upload" ? "New uploaded lead" : "New Angi lead",
+      title: lead.inbox === "upload" ? "New uploaded lead" : lead.inbox === "website" ? "New website lead" : "New Angi lead",
       body: `${lead.customerName}${lead.service ? ` · ${lead.service}` : ""}`,
       data: { leadId: lead.id, type: "lead.created" },
       channelId: "leads",

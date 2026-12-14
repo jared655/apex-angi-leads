@@ -135,6 +135,11 @@ function usablePhone(raw: string | null): string | null {
   return normalizePhone(raw) ? raw.trim() : null;
 }
 
+/**
+ * Thumbtack's "Test this webhook" delivery (seen 2026-12-14) is an ordinary NegotiationCreatedV4 with no test flag.
+ * It is sent from Thumbtack's canned business "Test Business for Webhooks", the customer first name is "Test",
+ * and the sample attachment is test_request_attachment.jpg. Any one of those marks it as a test.
+ */
 function looksTest(env: Obj, data: Obj | null, negotiationId: string | null, first: string | null, last: string | null): boolean {
   for (const o of [env, data]) {
     if (!o) continue;
@@ -143,10 +148,18 @@ function looksTest(env: Obj, data: Obj | null, negotiationId: string | null, fir
       if (v === true || (typeof v === "string" && v.toLowerCase() === "true")) return true;
     }
   }
-  const eventType = pick(env, "eventType", "type", "event") || "";
+  const header = child(env, "event");
+  const eventType = pick(env, "eventType", "type") || (header ? pick(header, "eventType") : null) || "";
   if (/test/i.test(eventType)) return true;
+  const business = data ? child(data, "business") : null;
+  const businessName = business ? pick(business, "name") : null;
+  if (businessName && /^test business\b/i.test(businessName.trim())) return true;
+  if (first && /^test$/i.test(first.trim())) return true;
+  const request = data ? child(data, "request") : null;
+  const atts = request && Array.isArray((request as Obj).attachments) ? ((request as Obj).attachments as unknown[]) : [];
+  if (atts.some((a) => isObj(a) && /^test_request_attachment/i.test(pick(a, "fileName", "filename") || ""))) return true;
   if (negotiationId && /^test/i.test(negotiationId)) return true;
-  const desc = pick(env, "description") || "";
+  const desc = pick(env, "description") || (header ? pick(header, "description") : null) || "";
   if (/\btest (lead|data|event|webhook)\b/i.test(desc)) return true;
   if (first && last && /^test/i.test(first) && /^test/i.test(last)) return true;
   return false;
@@ -156,7 +169,8 @@ export function parseThumbtackEvent(body: unknown): ParsedThumbtack | null {
   if (!isObj(body)) return null;
   const env = body;
   const data = child(env, "data") || (pick(env, "negotiationID") ? env : null);
-  const eventType = pick(env, "eventType", "type", "event");
+  const header = child(env, "event");
+  const eventType = pick(env, "eventType", "type") || (header ? pick(header, "eventType", "type") : null);
   const negotiationId = data ? pick(data, "negotiationID", "negotiationId", "id") : null;
   const customer = data ? child(data, "customer") : null;
   const request = data ? child(data, "request") : null;
@@ -198,7 +212,7 @@ export function parseThumbtackEvent(body: unknown): ParsedThumbtack | null {
     leadPrice: data ? pick(data, "leadPrice", "price") : null,
     status: data ? pick(data, "status") : null,
     chargeState: data ? pick(data, "chargeState") : null,
-    createdAt: data ? pick(data, "createdAt") || pick(env, "triggeredAt") : null,
+    createdAt: data ? pick(data, "createdAt") || pick(env, "triggeredAt") || (header ? pick(header, "triggeredAt") : null) : null,
     travel: Array.isArray(travelRaw) ? (travelRaw as unknown[]).map((t) => str(t)).filter((t): t is string => Boolean(t)) : [],
     attachments,
   };

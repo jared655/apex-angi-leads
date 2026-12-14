@@ -102,4 +102,39 @@ assert(flat.status === "created", "defensive parse without eventType", flat);
 assert(claimLead(r1.leadId!, "user_jared").ok, "Thumbtack lead can be claimed");
 assert((await webDialerSnapshot("user_jared")).lists.active.some((l) => l.id === r1.leadId && l.source === "Thumbtack" && l.phone), "claimed lead is Active with full details and keeps its label");
 
+
+// ---- Thumbtack's real "Test this webhook" delivery (2026-12-14): header nested under "event", no test flag.
+// Markers: business "Test Business for Webhooks", customer first name "Test", attachment test_request_attachment.jpg.
+const realTest = (id: string, tweak: (d: Record<string, any>) => void = () => {}) => {
+  const d: Record<string, any> = {
+    negotiationID: id,
+    createdAt: "2026-12-14T19:30:56Z",
+    customer: { customerID: "c9", firstName: "Test", lastName: "Customer", phone: "5555550101" },
+    business: { businessID: "b1", name: "Test Business for Webhooks" },
+    request: {
+      requestID: "r9",
+      description: "Need Full Service Lawn Care",
+      category: { name: "Full Service Lawn Care" },
+      location: { address1: "123 Main St", address2: "Apt 4B", city: "San Francisco", state: "CA", zipCode: "94103" },
+      details: [{ question: "Frequency of services", answer: "One time only" }],
+      attachments: [{ fileName: "test_request_attachment.jpg", fileSize: 20532, mimeType: "image/jpeg", description: "test request attachment" }],
+    },
+    status: "Open",
+    leadPrice: "$25.00",
+  };
+  tweak(d);
+  return { event: { eventType: "NegotiationCreatedV4", description: "", webhookID: "w9", triggeredAt: "2026-12-14T19:31:01Z" }, data: d };
+};
+const before = (db.prepare("SELECT COUNT(*) n FROM leads WHERE source = 'thumbtack'").get() as { n: number }).n;
+assert(ingestThumbtackEvent(realTest("598131056568508433")).status === "test", "Thumbtack's real test delivery is recognized as a test");
+assert(ingestThumbtackEvent(realTest("700000000000000001", (d) => { d.business.name = "APEX Drafting LLC"; d.request.attachments = []; })).status === "test", "first name Test alone marks a test");
+assert(ingestThumbtackEvent(realTest("700000000000000002", (d) => { d.customer.firstName = "Sam"; d.request.attachments = []; })).status === "test", "Test Business for Webhooks alone marks a test");
+assert(ingestThumbtackEvent(realTest("700000000000000003", (d) => { d.customer.firstName = "Sam"; d.business.name = "APEX Drafting LLC"; })).status === "test", "test_request_attachment alone marks a test");
+assert((db.prepare("SELECT COUNT(*) n FROM leads WHERE source = 'thumbtack'").get() as { n: number }).n === before, "test deliveries add nothing to the dialer");
+assert(ingestThumbtackEvent({ event: { eventType: "MessageCreatedV4" }, data: { messageID: "m2", negotiationID: "n2", customer: { firstName: "Msg" } } }).status === "ignored", "nested message event is ignored, not treated as a lead");
+// a real lead in the nested-envelope shape still goes through, even in ZIP 94103 and named Testa
+const real = ingestThumbtackEvent(realTest("800000000000000001", (d) => { d.customer = { firstName: "Testa", lastName: "Real", phone: "4155550188" }; d.business.name = "APEX Drafting LLC"; d.request.attachments = []; }));
+assert(real.status === "created" && real.leadId, "real lead with nested event header is created", real);
+assert((db.prepare("SELECT source FROM leads WHERE id = ?").get(real.leadId) as { source: string }).source === "thumbtack", "real nested lead stored as thumbtack");
+
 console.log("OK: Thumbtack webhook — auth, parse, dedupe, test events, ignored events, New Leads label");

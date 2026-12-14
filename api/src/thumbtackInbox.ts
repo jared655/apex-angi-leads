@@ -112,6 +112,8 @@ export type ParsedThumbtack = {
   negotiationId: string | null;
   isLeadEvent: boolean;
   isTest: boolean;
+  firstName: string | null;
+  lastName: string | null;
   name: string;
   phone: string | null;
   rawPhone: string | null;
@@ -199,6 +201,8 @@ export function parseThumbtackEvent(body: unknown): ParsedThumbtack | null {
     negotiationId,
     isLeadEvent,
     isTest: looksTest(env, data, negotiationId, first, last),
+    firstName: first,
+    lastName: last,
     name,
     phone: usablePhone(rawPhone),
     rawPhone,
@@ -258,6 +262,66 @@ function shapeOf(body: unknown): string {
   return "keys=" + Object.keys(body).slice(0, 12).join(",") + (data ? " data.keys=" + Object.keys(data).slice(0, 14).join(",") : "");
 }
 
+
+// ---------------------------------------------------------------- reply-routine forward
+
+export const THUMBTACK_REPLY_TIMEOUT_MS = 10_000;
+
+/** Body sent to the Grok Bot reply routine. Never includes phone numbers. */
+export function thumbtackReplyPayload(p: ParsedThumbtack): Record<string, unknown> {
+  const desc = p.description ? p.description.trim() : "";
+  const body: Record<string, unknown> = {
+    source: "thumbtack",
+    negotiationID: p.negotiationId,
+    firstName: p.firstName || "",
+    lastName: p.lastName || "",
+    category: p.category || "",
+    description: desc.length > 300 ? desc.slice(0, 299).trimEnd() + "\u2026" : desc,
+  };
+  if (p.city) body.city = p.city;
+  if (p.zip) body.zip = p.zip;
+  body.test = p.isTest;
+  return body;
+}
+
+/**
+ * Fire-and-forget POST to the reply routine (THUMBTACK_REPLY_ROUTINE_URL + Bearer
+ * THUMBTACK_REPLY_ROUTINE_SECRET). Never throws, never awaited by the webhook route; ~10s timeout; errors are logged.
+ * Skipped when either env var is missing. Returns the promise only so tests can wait for it.
+ */
+export function forwardThumbtackToReplyRoutine(
+  p: ParsedThumbtack,
+  env: { url?: string; secret?: string } = { url: process.env.THUMBTACK_REPLY_ROUTINE_URL, secret: process.env.THUMBTACK_REPLY_ROUTINE_SECRET },
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> | null {
+  const url = (env.url || "").trim();
+  const secret = (env.secret || "").trim();
+  const id = p.negotiationId || "-";
+  if (!url || !secret) {
+    console.log("[thumbtack] reply routine not configured, not forwarding " + id);
+    return null;
+  }
+  const started = Date.now();
+  const run = (async () => {
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" },
+        body: JSON.stringify(thumbtackReplyPayload(p)),
+        signal: AbortSignal.timeout(THUMBTACK_REPLY_TIMEOUT_MS),
+      });
+      await res.body?.cancel().catch(() => {});
+      console.log(
+        "[thumbtack] reply routine forward " + id + (p.isTest ? " (test)" : "") + " -> HTTP " + res.status + " in " + (Date.now() - started) + "ms" + (res.ok ? "" : " (not ok)"),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.name + ": " + err.message : String(err);
+      console.log("[thumbtack] reply routine forward " + id + " failed: " + msg.slice(0, 200));
+    }
+  })();
+  return run;
+}
+
 // ---------------------------------------------------------------- ingest
 
 /** Handle one webhook body (an event object). Never throws; the route answers 2xx for every result. */
@@ -284,6 +348,7 @@ export function ingestThumbtackEvent(body: unknown, via = "webhook"): ThumbtackR
     if (p.isTest) {
       console.log("[thumbtack] test event " + id + " logged, not added to the dialer");
       record(id, { status: "test", detail: "Thumbtack test lead", name: p.name, phone: p.rawPhone, raw: body });
+      void forwardThumbtackToReplyRoutine(p);
       return { status: "test", negotiationId: id, detail: "test lead, not added" };
     }
     if (!p.name && !p.rawPhone) {
@@ -325,6 +390,7 @@ export function ingestThumbtackEvent(body: unknown, via = "webhook"): ThumbtackR
     }
     record(id, { lead_id: lead.id, status: "created", detail: p.phone ? null : "no_phone", name: p.name, phone: p.rawPhone });
     console.log("[thumbtack] lead created " + id + " zip=" + (p.zip || "-"));
+    void forwardThumbtackToReplyRoutine(p);
     return { status: "created", negotiationId: id, leadId: lead.id };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

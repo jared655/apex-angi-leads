@@ -884,3 +884,4 @@ input:focus { border-color: var(--gold); }
 .badge.source.source-angi { color: #9ec5ff; border-color: #2c4670; }
 .badge.source.source-website { color: #7fe0a8; border-color: #25573b; }
 .badge.source.source-uploaded { color: var(--gold); border-color: #5a4a16; }
+.badge.source.source-thumbtack { color: #ffb27a; border-color: #6b3d1c; }

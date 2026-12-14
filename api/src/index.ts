@@ -88,6 +88,7 @@ import { automationStatus, startAutomationJobs } from "./automation/index.ts";
 import { runWebsiteLeadsJob } from "./automation/websiteLeads.ts";
 import { ingestWebsiteLeadEmail, websiteDialerEnabled, websiteIngestStatus } from "./websiteInbox.ts";
 import { timingSafeEqual } from "node:crypto";
+import { ingestThumbtackEvent, thumbtackAuthOk, thumbtackIngestStatus } from "./thumbtackInbox.ts";
 import { runIcTextJob } from "./automation/icText.ts";
 import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.ts";
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
@@ -172,7 +173,9 @@ app.get("/health", (c) =>
     unclaimedAngi: inboxCounts().angi,
     unclaimedUploaded: inboxCounts().uploaded,
     unclaimedWebsite: inboxCounts().website,
+    unclaimedThumbtack: inboxCounts().thumbtack,
     websiteLeads: websiteIngestStatus(),
+    thumbtackLeads: thumbtackIngestStatus(),
     angi: angiStatus(),
     dialerState: true,
     flags: flagSnapshot(),
@@ -242,7 +245,8 @@ app.get("/leads/sync-state", (c) => {
   return c.json({
     revision: getSyncRevision(),
     // Older clients list website leads with Angi (GET /leads/unclaimed), so their count includes them.
-    unclaimed: counts.angi + counts.website,
+    unclaimed: counts.angi + counts.website + counts.thumbtack,
+    unclaimedThumbtack: counts.thumbtack,
     unclaimedAngi: counts.angi,
     unclaimedUploaded: counts.uploaded,
     unclaimedWebsite: counts.website,
@@ -683,6 +687,23 @@ app.post("/webhooks/website-lead", async (c) => {
   const counts: Record<string, number> = {};
   for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
   return c.json({ ok: true, counts, results });
+});
+
+/**
+ * Thumbtack self-serve webhook (NegotiationCreatedV4 and friends). Thumbtack does not sign requests, so auth is
+ * HTTP Basic (any username, password = THUMBTACK_WEBHOOK_SECRET) or the X-Apex-Webhook-Key header.
+ * Always answers 2xx quickly (Thumbtack waits 5s and retries 5xx), including for ignored, test and unknown events;
+ * 401 only for bad auth.
+ */
+app.post("/webhooks/thumbtack-lead", async (c) => {
+  if (!thumbtackAuthOk({ authorization: c.req.header("authorization"), key: c.req.header("x-apex-webhook-key") })) {
+    return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": 'Basic realm="apex-thumbtack"' });
+  }
+  const body = await c.req.json().catch(() => null);
+  const events = Array.isArray(body) ? body.slice(0, 50) : [body];
+  const results = events.map((e) => ingestThumbtackEvent(e));
+  const first = results[0] ?? { status: "unknown_shape" };
+  return c.json({ ok: true, status: first.status, results: results.length > 1 ? results : undefined });
 });
 
 app.post("/sync/angi", async (c) => {

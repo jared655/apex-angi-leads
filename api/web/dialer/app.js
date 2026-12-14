@@ -1242,7 +1242,7 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", thumbtack: "New Leads by Thumbtack", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
@@ -1263,7 +1263,7 @@
       name: (lead && lead.name) || "Lead",
       bucket,
       bucketLabel: BUCKET_LABEL[bucket] || bucket,
-      readOnly: bucket === "unclaimed" || bucket === "uploaded" || bucket === "website",
+      readOnly: bucket === "unclaimed" || bucket === "uploaded" || bucket === "website" || bucket === "thumbtack",
       pub: lead || null,
     });
   }
@@ -1317,7 +1317,7 @@
     const data = s.card || s.lead || s.pub || null;
     let h = "";
     if (s.limited) {
-      const inboxName = s.bucket === "uploaded" ? "Uploaded Leads" : s.bucket === "website" ? "New Leads by Website" : "New Leads by Angi";
+      const inboxName = s.bucket === "uploaded" ? "Uploaded Leads" : s.bucket === "website" ? "New Leads by Website" : s.bucket === "thumbtack" ? "New Leads by Thumbtack" : "New Leads by Angi";
       h = `<div class="section"><h3>${esc(inboxName)}</h3><p class="notes">${esc(s.name || "This lead")}${s.lead && s.lead.state ? " · " + esc(s.lead.state) : ""}</p><p class="empty">Claim this lead from ${esc(inboxName)} to see their phone number and project details.</p></div>`;
     } else if (data) {
       h = cardHtml(data, false, { dialable: true });
@@ -2403,7 +2403,7 @@
   }
 
   function sourceBadge(l) {
-    const src = (l && l.source) || ({ upload: "Uploaded", website: "Website", angi: "Angi" })[(l && l.inbox) || "angi"] || "Angi";
+    const src = (l && l.source) || ({ upload: "Uploaded", website: "Website", thumbtack: "Thumbtack", angi: "Angi" })[(l && l.inbox) || "angi"] || "Angi";
     return '<span class="badge source source-' + esc(String(src).toLowerCase()) + '" title="Where this lead came from">' + esc(src) + '</span>';
   }
 

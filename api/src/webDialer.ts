@@ -6,11 +6,13 @@ import {
   claimUploadedLeads,
   getLead,
   isUploadedLead,
+  isThumbtackLead,
   isWebsiteLead,
   listArchive,
   listMine,
   listNoAnswer,
   listUnclaimed,
+  listThumbtack,
   listUploaded,
   listWebsite,
   markLeadPhoneBad,
@@ -111,13 +113,14 @@ const BUCKET_LABEL: Record<string, string> = {
   uploaded: "Uploaded Leads",
   uploaded_no_answer: "Uploaded Didn't Answer",
   website: "New Leads by Website",
+  thumbtack: "New Leads by Thumbtack",
   website_no_answer: "Website Didn't Answer",
   sold: "Sold",
   lost: "Lost",
   bad_phone: "Bad Phone Number",
 };
 
-const SOURCE_LABEL: Record<string, string> = { angi: "Angi", website: "Website", upload: "Uploaded" };
+const SOURCE_LABEL: Record<string, string> = { angi: "Angi", website: "Website", upload: "Uploaded", thumbtack: "Thumbtack" };
 
 function sourceLabel(inbox: string | undefined): string {
   return SOURCE_LABEL[inbox || "angi"] || "Angi";
@@ -174,15 +177,18 @@ export function dialerLists(userId: string) {
   const rawUnclaimed = listUnclaimed(userId);
   const rawUploaded = listUploaded(userId);
   const rawWebsite = listWebsite(userId);
+  const rawThumbtack = listThumbtack(userId);
   const unclaimed = rawUnclaimed.map((lead) => mapLead(lead, "unclaimed", true));
   const uploaded = rawUploaded.map((lead) => mapLead(lead, "uploaded", true));
   const website = rawWebsite.map((lead) => mapLead(lead, "website", true));
+  const thumbtack = rawThumbtack.map((lead) => mapLead(lead, "thumbtack", true));
   /* One New Leads list: every source together, newest first, each lead labeled with its source.
      The per-source lists stay (the lead viewer and claim logic look leads up by source). */
   const newLeads = [
     ...rawUnclaimed.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "unclaimed", true) })),
     ...rawUploaded.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "uploaded", true) })),
     ...rawWebsite.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "website", true) })),
+    ...rawThumbtack.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "thumbtack", true) })),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
     .map((x) => x.row);
@@ -191,6 +197,7 @@ export function dialerLists(userId: string) {
     unclaimed,
     uploaded,
     website,
+    thumbtack,
     calls_today: today,
     /* One Didn't Answer list: Angi, Website and Uploaded together (most recently touched first), each labeled with its source. */
     no_answer: noAnswerAll.map((lead) => mapLead(lead, "no_answer", false)),
@@ -344,7 +351,7 @@ export async function webDialerLead(userId: string, leadId: string) {
     row.stage === "bad_phone"
       ? "bad_phone"
       : row.stage === "unclaimed"
-        ? isUploadedLead(row) ? "uploaded" : isWebsiteLead(row) ? "website" : "unclaimed"
+        ? isUploadedLead(row) ? "uploaded" : isWebsiteLead(row) ? "website" : isThumbtackLead(row) ? "thumbtack" : "unclaimed"
         : "active";
   const lead = mapLead(pub, listName, limited || row.stage === "unclaimed");
   const card = limited ? lead : await cardFor(userId, lead);

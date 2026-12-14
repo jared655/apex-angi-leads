@@ -556,7 +556,7 @@ export function registerRevamp(app: Hono): void {
       .filter((lead) => `${lead.name} ${lead.phone || ""} ${(lead.phones || []).join(" ")} ${lead.state || ""}`.toLowerCase().includes(q))
       .slice(0, 20)
       .map((lead) => {
-        const limited = lead.listName === "unclaimed" || lead.listName === "uploaded" || lead.listName === "website";
+        const limited = lead.listName === "unclaimed" || lead.listName === "uploaded" || lead.listName === "website" || lead.listName === "thumbtack";
         const labels: Record<string, string> = {
           calls_today: "Calls for Today",
           no_answer: "Didn't Answer",
@@ -566,6 +566,7 @@ export function registerRevamp(app: Hono): void {
           uploaded: "Uploaded Leads",
           uploaded_no_answer: "Uploaded Didn't Answer",
           website: "New Leads by Website",
+          thumbtack: "New Leads by Thumbtack",
           website_no_answer: "Website Didn't Answer",
           sold: "Sold",
           lost: "Lost",

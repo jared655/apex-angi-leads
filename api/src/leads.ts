@@ -19,9 +19,16 @@ export function isWebsiteLead(row: { source?: string | null; external_id?: strin
   return (row.source || "").trim().toLowerCase() === "website";
 }
 
+/** Thumbtack webhook leads (source "thumbtack"). Uploaded wins if a row somehow matches both. */
+export function isThumbtackLead(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): boolean {
+  if (isUploadedLead(row)) return false;
+  return (row.source || "").trim().toLowerCase() === "thumbtack";
+}
+
 export function leadInbox(row: { source?: string | null; external_id?: string | null; externalId?: string | null }): LeadInbox {
   if (isUploadedLead(row)) return "upload";
   if (isWebsiteLead(row)) return "website";
+  if (isThumbtackLead(row)) return "thumbtack";
   return "angi";
 }
 
@@ -30,6 +37,7 @@ export const INBOX_LABEL: Record<LeadInbox, string> = {
   angi: "New Leads by Angi",
   upload: "Uploaded Leads",
   website: "New Leads by Website",
+  thumbtack: "New Leads by Thumbtack",
 };
 
 /** How many uploaded leads one Take 20 action claims. */
@@ -38,6 +46,7 @@ export const UPLOADED_CLAIM_BATCH = 20;
 const UPLOADED_WHERE = `(lower(COALESCE(source, '')) = 'csv' OR lower(COALESCE(external_id, '')) LIKE 'csv-%')`;
 /** Website leads; uploaded wins when a row somehow matches both (same order as leadInbox). */
 const WEBSITE_WHERE = `(NOT ${UPLOADED_WHERE} AND lower(TRIM(COALESCE(source, ''))) = 'website')`;
+const THUMBTACK_WHERE = `(NOT ${UPLOADED_WHERE} AND lower(TRIM(COALESCE(source, ''))) = 'thumbtack')`;
 import { findUserById } from "./auth.ts";
 import { redactUnclaimedForReps } from "./flags.ts";
 import { activePhones, getStoredPhone, markStoredPhoneBad, reactivateStoredPhone, saveLeadPhones } from "./phones.ts";
@@ -241,7 +250,7 @@ export function getLeadByExternalId(externalId: string): LeadRow | undefined {
  * for older clients (office desktop dialer, phone app) that only know the Angi and Uploaded inboxes.
  */
 export function listUnclaimed(viewerId?: string, opts?: { includeWebsite?: boolean }): LeadPublic[] {
-  const websiteFilter = opts?.includeWebsite ? "" : ` AND NOT ${WEBSITE_WHERE}`;
+  const websiteFilter = opts?.includeWebsite ? "" : ` AND NOT ${WEBSITE_WHERE} AND NOT ${THUMBTACK_WHERE}`;
   const rows = db
     .prepare(
       `SELECT * FROM leads WHERE stage = 'unclaimed' AND NOT ${UPLOADED_WHERE}${websiteFilter} ORDER BY created_at DESC, id DESC`
@@ -254,6 +263,14 @@ export function listUnclaimed(viewerId?: string, opts?: { includeWebsite?: boole
 export function listWebsite(viewerId?: string): LeadPublic[] {
   const rows = db
     .prepare(`SELECT * FROM leads WHERE stage = 'unclaimed' AND ${WEBSITE_WHERE} ORDER BY created_at DESC, id DESC`)
+    .all() as LeadRow[];
+  return rows.map((row) => toPublicLead(row, viewerId));
+}
+
+/** Unclaimed leads from the Thumbtack webhook. */
+export function listThumbtack(viewerId?: string): LeadPublic[] {
+  const rows = db
+    .prepare(`SELECT * FROM leads WHERE stage = 'unclaimed' AND ${THUMBTACK_WHERE} ORDER BY created_at DESC, id DESC`)
     .all() as LeadRow[];
   return rows.map((row) => toPublicLead(row, viewerId));
 }
@@ -940,7 +957,10 @@ export function restoreBadPhone(
   return { lead: toPublicLead(getLead(lead.id)!, userId, { full: true }), restoredPhone: stored.phone, leadRestored, stage };
 }
 
-export function inboxCounts(): { angi: number; uploaded: number; website: number; total: number } {
+export function inboxCounts(): { angi: number; uploaded: number; website: number; thumbtack: number; total: number } {
+  const thumbtack = db
+    .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${THUMBTACK_WHERE}`)
+    .get() as { n: number };
   const uploaded = db
     .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${UPLOADED_WHERE}`)
     .get() as { n: number };
@@ -948,7 +968,7 @@ export function inboxCounts(): { angi: number; uploaded: number; website: number
     .prepare(`SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND ${WEBSITE_WHERE}`)
     .get() as { n: number };
   const total = db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed'").get() as { n: number };
-  return { uploaded: uploaded.n, website: website.n, total: total.n, angi: total.n - uploaded.n - website.n };
+  return { uploaded: uploaded.n, website: website.n, thumbtack: thumbtack.n, total: total.n, angi: total.n - uploaded.n - website.n - thumbtack.n };
 }
 
 export function inboxCount(): number {

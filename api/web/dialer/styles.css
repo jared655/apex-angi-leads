@@ -867,3 +867,20 @@ input:focus { border-color: var(--gold); }
   padding: 16px;
 }
 .lv-kicker .phone-line { text-transform: none; letter-spacing: 0; font-weight: 600; }
+
+/* Source label on every lead (Angi / Website / Uploaded) */
+.badge.source {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #3a445c;
+  color: #9aa6bf;
+  white-space: nowrap;
+}
+.badge.source.source-angi { color: #9ec5ff; border-color: #2c4670; }
+.badge.source.source-website { color: #7fe0a8; border-color: #25573b; }
+.badge.source.source-uploaded { color: var(--gold); border-color: #5a4a16; }

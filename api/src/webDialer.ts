@@ -50,6 +50,8 @@ export type DialerLead = {
   noPhone?: boolean;
   skipReason?: string;
   inbox?: string;
+  /** Where the lead came from, shown as a label on every lead: Angi, Website or Uploaded. */
+  source?: string;
   recentMessages?: Array<{ direction?: string; text?: string; at?: string; kind?: string }>;
 };
 
@@ -115,6 +117,12 @@ const BUCKET_LABEL: Record<string, string> = {
   bad_phone: "Bad Phone Number",
 };
 
+const SOURCE_LABEL: Record<string, string> = { angi: "Angi", website: "Website", upload: "Uploaded" };
+
+function sourceLabel(inbox: string | undefined): string {
+  return SOURCE_LABEL[inbox || "angi"] || "Angi";
+}
+
 function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLead {
   if (limited) {
     return {
@@ -125,6 +133,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
       stage: "unclaimed",
       manualCallOk: false,
       inbox: lead.inbox,
+      source: sourceLabel(lead.inbox),
       ...(lead.noPhone ? { noPhone: true } : {}),
     };
   }
@@ -150,6 +159,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     manualCallOk: Boolean(normalizePhone(phone)),
     doNotContact: false,
     inbox: lead.inbox,
+    source: sourceLabel(lead.inbox),
     ...(normalizePhone(phone) ? {} : { noPhone: true, skipReason: "no_phone" }),
   };
 }
@@ -161,14 +171,29 @@ export function dialerLists(userId: string) {
   const follow = mine.filter((lead) => lead.needsFollowUp && !calls.has(lead.id)).map((lead) => mapLead(lead, "follow_ups", false));
   const today = mine.filter((lead) => calls.has(lead.id)).map((lead) => mapLead(lead, "calls_today", false));
   const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false));
+  const rawUnclaimed = listUnclaimed(userId);
+  const rawUploaded = listUploaded(userId);
+  const rawWebsite = listWebsite(userId);
+  const unclaimed = rawUnclaimed.map((lead) => mapLead(lead, "unclaimed", true));
+  const uploaded = rawUploaded.map((lead) => mapLead(lead, "uploaded", true));
+  const website = rawWebsite.map((lead) => mapLead(lead, "website", true));
+  /* One New Leads list: every source together, newest first, each lead labeled with its source.
+     The per-source lists stay (the lead viewer and claim logic look leads up by source). */
+  const newLeads = [
+    ...rawUnclaimed.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "unclaimed", true) })),
+    ...rawUploaded.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "uploaded", true) })),
+    ...rawWebsite.map((lead) => ({ at: lead.createdAt || "", row: mapLead(lead, "website", true) })),
+  ]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((x) => x.row);
   return {
-    unclaimed: listUnclaimed(userId).map((lead) => mapLead(lead, "unclaimed", true)),
-    uploaded: listUploaded(userId).map((lead) => mapLead(lead, "uploaded", true)),
-    website: listWebsite(userId).map((lead) => mapLead(lead, "website", true)),
+    new_leads: newLeads,
+    unclaimed,
+    uploaded,
+    website,
     calls_today: today,
-    no_answer: noAnswerAll.filter((lead) => lead.inbox === "angi").map((lead) => mapLead(lead, "no_answer", false)),
-    uploaded_no_answer: noAnswerAll.filter((lead) => lead.inbox === "upload").map((lead) => mapLead(lead, "uploaded_no_answer", false)),
-    website_no_answer: noAnswerAll.filter((lead) => lead.inbox === "website").map((lead) => mapLead(lead, "website_no_answer", false)),
+    /* One Didn't Answer list: Angi, Website and Uploaded together (most recently touched first), each labeled with its source. */
+    no_answer: noAnswerAll.map((lead) => mapLead(lead, "no_answer", false)),
     follow_ups: follow,
     active,
     sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),

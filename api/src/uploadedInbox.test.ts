@@ -123,10 +123,16 @@ const angiNa = claimLead(angi.id, "user_reuben");
 assert(angiNa.ok, "reuben claims an Angi lead");
 db.prepare("UPDATE leads SET stage = 'no_answer' WHERE id IN (?, ?)").run(upNa.id, angi.id);
 const split = await webDialerSnapshot("user_reuben");
-assert(split.lists.uploaded_no_answer.some((lead) => lead.id === upNa.id), "uploaded lead marked Didn't Answer is in Uploaded Didn't Answer");
-assert(!split.lists.no_answer.some((lead) => lead.id === upNa.id), "uploaded lead marked Didn't Answer is not in Didn't Answer");
-assert(split.lists.no_answer.some((lead) => lead.id === angi.id), "Angi lead marked Didn't Answer stays in Didn't Answer");
-assert(!split.lists.uploaded_no_answer.some((lead) => lead.id === angi.id), "Angi lead marked Didn't Answer is not in Uploaded Didn't Answer");
-assert(split.counts.uploaded_no_answer === split.lists.uploaded_no_answer.length, "Uploaded Didn't Answer count matches its list");
+assert(!("uploaded_no_answer" in split.lists) && !("website_no_answer" in split.lists), "only one Didn't Answer list exists");
+const naUp = split.lists.no_answer.find((lead) => lead.id === upNa.id);
+const naAngi = split.lists.no_answer.find((lead) => lead.id === angi.id);
+assert(naUp && naUp.source === "Uploaded", "uploaded lead marked Didn't Answer is in Didn't Answer, labeled Uploaded");
+assert(naAngi && naAngi.source === "Angi", "Angi lead marked Didn't Answer is in Didn't Answer, labeled Angi");
+assert(split.counts.no_answer === split.lists.no_answer.length, "Didn't Answer count matches its list");
+assert(split.lists.no_answer.every((lead) => lead.listName === "no_answer" && lead.source), "every Didn't Answer lead has a source label");
+// One New Leads list holds every source, labeled, and adds up.
+assert(split.lists.new_leads.length === split.lists.unclaimed.length + split.lists.uploaded.length + split.lists.website.length, "New Leads is the sum of all sources");
+assert(split.lists.new_leads.every((lead) => lead.source), "every New Lead has a source label");
+assert(split.lists.new_leads.some((lead) => lead.source === "Uploaded") && split.counts.new_leads === split.lists.new_leads.length, "New Leads count matches and includes uploaded leads");
 
 console.log("OK: uploaded leads are a separate inbox and Take 20 claims them onto Active");

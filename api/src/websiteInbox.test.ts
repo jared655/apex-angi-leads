@@ -159,7 +159,7 @@ assert(st.enabled && st.byStatus.created === 5 && st.byStatus.duplicate === 3 &&
 const snap = await wd.webDialerSnapshot("user_jared");
 const webList = snap.lists.website;
 assert(webList.length === 5 && webList.every((l) => l.listName === "website" && !l.phone && !l.email), "web dialer New Leads by Website is name/state only", webList);
-assert(snap.counts.website === 5 && snap.counts.website_no_answer === 0, "web dialer counts", snap.counts);
+assert(snap.counts.website === 5 && snap.counts.no_answer === 0 && snap.counts.new_leads === snap.counts.unclaimed + snap.counts.uploaded + snap.counts.website, "web dialer counts", snap.counts);
 assert(webList.find((l) => l.id === np.leadId)!.noPhone === true && !webList.find((l) => l.id === r1.leadId)!.noPhone, "no-phone flag shows in the inbox");
 assert(!snap.lists.unclaimed.some((l) => l.listName === "website" || webList.some((w) => w.id === l.id)), "web dialer Angi list has no website leads");
 const viewer = await wd.webDialerLead("user_jared", r1.leadId!);
@@ -173,7 +173,7 @@ assert(!("error" in call) && call.dialUrlDesktop === "tel:+15125550148", "websit
 const na = await wd.webDialerStatus("user_jared", { action: "no_answer", leadId: r1.leadId! });
 assert(!("error" in na), "Didn't Answer outcome", na);
 const after = await wd.webDialerSnapshot("user_jared");
-assert(after.lists.website_no_answer.some((l) => l.id === r1.leadId) && !after.lists.no_answer.some((l) => l.id === r1.leadId) && !after.lists.uploaded_no_answer.some((l) => l.id === r1.leadId), "lands in Website Didn't Answer only");
+assert(after.lists.no_answer.some((l) => l.id === r1.leadId && l.source === "Website") && !("website_no_answer" in after.lists), "lands in the one Didn't Answer list, labeled Website");
 const text = sent.find((s) => s.to === "+15125550148");
 assert(
   text && text.content === "Hi Terry, it's Jared with APEX Drafting. I tried reaching you about the project request you sent through our website, sorry I missed you! Is there a good time today or tomorrow for a quick call? Feel free to just reply here.",

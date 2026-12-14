@@ -69,7 +69,7 @@
   let knownNewIds = new Set();
   let statusBusy = false;
   let hardAction = null;
-  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", website_no_answer: "Website Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
+  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
 
   function toast(msg, ms = 3200) {
     toastEl.textContent = msg;
@@ -383,12 +383,6 @@
     if (item) openLeadFromList(item.getAttribute("data-lead-id"));
   }
   $("new-leads-list").addEventListener("click", onNewInboxClick);
-  const uploadedList = $("uploaded-leads-list");
-  if (uploadedList) uploadedList.addEventListener("click", onNewInboxClick);
-  const websiteList = $("website-leads-list");
-  if (websiteList) websiteList.addEventListener("click", onNewInboxClick);
-  const takeUploaded = $("take-uploaded");
-  if (takeUploaded) takeUploaded.addEventListener("click", () => claimUploadedBatch());
 
   $("btn-status-na").addEventListener("click", () => { statusManual = false; setLeadStatus("no_answer"); });
   const btnFuNa = $("btn-status-fu-na");
@@ -465,24 +459,6 @@
       if (!err.auth) toast(err.message);
     } finally {
       statusBusy = false;
-    }
-  }
-
-  async function claimUploadedBatch() {
-    if (statusBusy) return;
-    statusBusy = true;
-    const btn = $("take-uploaded");
-    if (btn) btn.disabled = true;
-    try {
-      state = await api("/api/claim-uploaded", { method: "POST", body: JSON.stringify({ count: 20 }) });
-      const n = state && state.claimResult ? Number(state.claimResult.claimed || 0) : 0;
-      toast(n ? `Claimed ${n} uploaded lead${n === 1 ? "" : "s"}. They're on Active.` : "No uploaded leads left to take.");
-      render();
-    } catch (err) {
-      if (!err.auth) toast(err.message);
-    } finally {
-      statusBusy = false;
-      render();
     }
   }
 
@@ -882,8 +858,6 @@
     const all = [].concat(
       lists.calls_today || [],
       lists.no_answer || [],
-      lists.uploaded_no_answer || [],
-      lists.website_no_answer || [],
       lists.follow_ups || [],
       lists.active || [],
       lists.sold || [],
@@ -1083,7 +1057,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const fromLists = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.website_no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [])
       .find((l) => l && l.id === sel);
     const lead = fromLists || (current && current.id === sel && current.listName !== "unclaimed" && current.stage !== "unclaimed" ? current : null);
     const hide = !lead || lead.listName === "unclaimed" || lead.stage === "unclaimed" || lead.doNotContact && false;
@@ -1140,7 +1114,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const lead = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.uploaded_no_answer || [], lists.website_no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [])
       .find((l) => l && l.id === sel) || (state && state.current);
     if (neverTextLead(lead)) {
       toast(neverTextToast(lead));
@@ -1268,7 +1242,7 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", uploaded_no_answer: "Uploaded Didn't Answer", website_no_answer: "Website Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
@@ -1878,7 +1852,7 @@
       tab.classList.toggle("on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
     });
-    ["calls_today", "no_answer", "uploaded_no_answer", "website_no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
+    ["calls_today", "no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
       const el = $("count-" + k);
       if (el) el.textContent = counts[k] != null ? counts[k] : (lists[k] || []).length;
     });
@@ -1916,22 +1890,11 @@
       toast("Skipped " + (ls.name || "a lead") + " — " + (ls.reasonLabel || ls.reason) + ".", 6000);
     }
 
-    // New Leads by Angi, then Uploaded Leads
-    const unclaimed = lists.unclaimed || [];
+    // One New Leads section: every source together, each lead labeled with where it came from
+    const unclaimed = lists.new_leads || [].concat(lists.unclaimed || [], lists.uploaded || [], lists.website || []);
     const nc = $("new-leads-count");
     if (nc) nc.textContent = unclaimed.length ? `(${unclaimed.length})` : "";
-    renderList($("new-leads-list"), unclaimed, (l) => newLeadItem(l, sel), "No Angi leads right now.");
-    const uploaded = lists.uploaded || [];
-    const uc = $("uploaded-leads-count");
-    if (uc) uc.textContent = uploaded.length ? `(${uploaded.length})` : "";
-    renderList($("uploaded-leads-list"), uploaded, (l) => newLeadItem(l, sel), "No uploaded leads right now.");
-    const takeBtn = $("take-uploaded");
-    if (takeBtn) takeBtn.disabled = !uploaded.length || statusBusy;
-    const website = lists.website || [];
-    const wc = $("website-leads-count");
-    if (wc) wc.textContent = website.length ? `(${website.length})` : "";
-    const wl = $("website-leads-list");
-    if (wl) renderList(wl, website, (l) => newLeadItem(l, sel), "No website leads right now.");
+    renderList($("new-leads-list"), unclaimed, (l) => newLeadItem(l, sel), "No new leads right now.");
     maybeAlertNewLeads(state.newUnclaimed || []);
 
     // Dock Call button — this lead only, no auto-advance
@@ -2436,7 +2399,12 @@
     const openId = l.leadId || l.id;
     const on = sel && (l.id === sel || l.leadId === sel) ? " selected" : "";
     const done = (l.alreadyDialedToday || l.skipReason === "already_called_today") ? " done" : "";
-    return `<div class="item selectable${on}${done}" data-lead-id="${esc(openId)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${badges.join(" ")}</div></div></div>`;
+    return `<div class="item selectable${on}${done}" data-lead-id="${esc(openId)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${l.source && !l.badPhone ? sourceBadge(l) + " " : ""}${badges.join(" ")}</div></div></div>`;
+  }
+
+  function sourceBadge(l) {
+    const src = (l && l.source) || ({ upload: "Uploaded", website: "Website", angi: "Angi" })[(l && l.inbox) || "angi"] || "Angi";
+    return '<span class="badge source source-' + esc(String(src).toLowerCase()) + '" title="Where this lead came from">' + esc(src) + '</span>';
   }
 
   function newLeadItem(l, sel) {
@@ -2444,7 +2412,7 @@
     const stClass = st ? "st" : "st unknown";
     const stLabel = st || "—";
     const noPhone = l.noPhone ? '<span class="badge block" title="No phone number on the form. Email only; the dialer will not call this lead.">No phone</span>' : "";
-    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div><span class="${stClass}">${esc(stLabel)}</span>${noPhone}</div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
+    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div>${sourceBadge(l)}<span class="${stClass}">${esc(stLabel)}</span>${noPhone}</div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
   }
 
   function maybeAlertNewLeads(arrivals) {
@@ -2460,7 +2428,7 @@
     if (banner) {
       const n = fresh[0];
       banner.textContent = fresh.length === 1
-        ? `New Angi lead: ${n.name || "Unnamed"} — Claim them to add to Active.`
+        ? `New lead: ${n.name || "Unnamed"} — Claim them to add to Active.`
         : `${fresh.length} new leads just arrived.`;
       banner.classList.remove("hidden");
       banner.classList.remove("flash");

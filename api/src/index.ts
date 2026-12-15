@@ -88,7 +88,7 @@ import { automationStatus, startAutomationJobs } from "./automation/index.ts";
 import { runWebsiteLeadsJob } from "./automation/websiteLeads.ts";
 import { ingestWebsiteLeadEmail, websiteDialerEnabled, websiteIngestStatus } from "./websiteInbox.ts";
 import { timingSafeEqual } from "node:crypto";
-import { ingestThumbtackEvent, thumbtackAuthOk, thumbtackIngestStatus } from "./thumbtackInbox.ts";
+import { ingestThumbtackEvent, thumbtackAuthOk, thumbtackIngestStatus, startThumbtackReplySweep } from "./thumbtackInbox.ts";
 import { runIcTextJob } from "./automation/icText.ts";
 import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.ts";
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
@@ -937,4 +937,5 @@ server.listen(apiPort, listenHost, () => {
   startCallsTodayScheduler();
   startSalesRepSync();
   startAutomationJobs();
+  startThumbtackReplySweep();
 });

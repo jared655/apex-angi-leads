@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS thumbtack_ingest (
 );
 `);
 
+// Reply-routine forward bookkeeping (added 2026-12-14): attempts, last attempt, last HTTP status / error, last success.
+for (const [col, ddl] of [
+  ["forward_attempts", "INTEGER NOT NULL DEFAULT 0"],
+  ["forward_last_attempt_at", "TEXT"],
+  ["forward_last_status", "INTEGER"],
+  ["forward_last_error", "TEXT"],
+  ["forward_last_ok_at", "TEXT"],
+] as const) {
+  const cols = db.prepare("PRAGMA table_info(thumbtack_ingest)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === col)) db.exec("ALTER TABLE thumbtack_ingest ADD COLUMN " + col + " " + ddl);
+}
+
 export type ThumbtackStatus = "created" | "duplicate" | "already_ingested" | "test" | "ignored" | "unknown_shape" | "error";
 export type ThumbtackResult = { status: ThumbtackStatus; negotiationId?: string | null; leadId?: string | null; detail?: string; matchedBy?: string };
 
@@ -284,16 +296,37 @@ export function thumbtackReplyPayload(p: ParsedThumbtack): Record<string, unknow
   return body;
 }
 
+
+function recordForwardResult(id: string, status: number | null, error: string | null, ok: boolean): void {
+  if (!id || id === "-") return;
+  const ts = nowIso();
+  try {
+    db.prepare(
+      `UPDATE thumbtack_ingest SET
+         forward_attempts = COALESCE(forward_attempts, 0) + 1,
+         forward_last_attempt_at = ?,
+         forward_last_status = ?,
+         forward_last_error = ?,
+         forward_last_ok_at = CASE WHEN ? THEN ? ELSE forward_last_ok_at END
+       WHERE negotiation_id = ?`,
+    ).run(ts, status, error ? error.slice(0, 200) : null, ok ? 1 : 0, ts, id);
+  } catch (err) {
+    console.log("[thumbtack] could not record forward result " + id + ": " + (err instanceof Error ? err.message : String(err)).slice(0, 200));
+  }
+}
+
 /**
- * Fire-and-forget POST to the reply routine (THUMBTACK_REPLY_ROUTINE_URL + Bearer
- * THUMBTACK_REPLY_ROUTINE_SECRET). Never throws, never awaited by the webhook route; ~10s timeout; errors are logged.
- * Skipped when either env var is missing. Returns the promise only so tests can wait for it.
+ * POST to the reply routine (THUMBTACK_REPLY_ROUTINE_URL + Bearer THUMBTACK_REPLY_ROUTINE_SECRET).
+ * Never throws; ~10s timeout; errors are logged. Skipped when either env var is missing.
+ * Every attempt is recorded on the thumbtack_ingest row (attempts, last attempt, status/error, last success).
+ * The webhook route does not await it; the sweep and the catch-up script do.
  */
 export function forwardThumbtackToReplyRoutine(
   p: ParsedThumbtack,
   env: { url?: string; secret?: string } = { url: process.env.THUMBTACK_REPLY_ROUTINE_URL, secret: process.env.THUMBTACK_REPLY_ROUTINE_SECRET },
   fetchImpl: typeof fetch = fetch,
-): Promise<void> | null {
+  reason = "new lead",
+): Promise<{ attempted: boolean; ok: boolean; status: number | null; error: string | null }> | null {
   const url = (env.url || "").trim();
   const secret = (env.secret || "").trim();
   const id = p.negotiationId || "-";
@@ -303,6 +336,9 @@ export function forwardThumbtackToReplyRoutine(
   }
   const started = Date.now();
   const run = (async () => {
+    let status: number | null = null;
+    let error: string | null = null;
+    let ok = false;
     try {
       const res = await fetchImpl(url, {
         method: "POST",
@@ -311,15 +347,96 @@ export function forwardThumbtackToReplyRoutine(
         signal: AbortSignal.timeout(THUMBTACK_REPLY_TIMEOUT_MS),
       });
       await res.body?.cancel().catch(() => {});
+      status = res.status;
+      ok = res.ok;
+      if (!ok) error = "HTTP " + res.status;
       console.log(
-        "[thumbtack] reply routine forward " + id + (p.isTest ? " (test)" : "") + " -> HTTP " + res.status + " in " + (Date.now() - started) + "ms" + (res.ok ? "" : " (not ok)"),
+        "[thumbtack] reply routine forward " + id + (p.isTest ? " (test)" : "") + " [" + reason + "] -> HTTP " + res.status + " in " + (Date.now() - started) + "ms" + (res.ok ? "" : " (not ok)"),
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.name + ": " + err.message : String(err);
-      console.log("[thumbtack] reply routine forward " + id + " failed: " + msg.slice(0, 200));
+      error = err instanceof Error ? err.name + ": " + err.message : String(err);
+      console.log("[thumbtack] reply routine forward " + id + " [" + reason + "] failed: " + error.slice(0, 200));
     }
+    recordForwardResult(id, status, error, ok);
+    return { attempted: true, ok, status, error };
   })();
   return run;
+}
+
+// ---------------------------------------------------------------- reply-routine sweep
+
+export const THUMBTACK_SWEEP_INTERVAL_MS = 10 * 60_000;
+export const THUMBTACK_SWEEP_WINDOW_MS = 6 * 60 * 60_000;
+export const THUMBTACK_SWEEP_RETRY_AFTER_MS = 10 * 60_000;
+export const THUMBTACK_SWEEP_MAX_ATTEMPTS = 3;
+
+export type SweepResult = { forwarded: string | null; ok?: boolean; status?: number | null; reason?: string };
+
+/**
+ * Re-forward at most ONE lead per sweep: the newest real (status "created", non-test) Thumbtack lead received in the
+ * last 6 hours that has fewer than 3 recorded forward attempts and whose last successful forward (if any) is more than
+ * 10 minutes ago. The routine skips a wake while another run is going and sweeps Thumbtack itself, so one repeated
+ * forward every 10 minutes is enough and never floods it.
+ */
+export async function sweepThumbtackReplyForwards(
+  opts: { now?: number; fetchImpl?: typeof fetch; env?: { url?: string; secret?: string } } = {},
+): Promise<SweepResult> {
+  const now = opts.now ?? Date.now();
+  const since = new Date(now - THUMBTACK_SWEEP_WINDOW_MS).toISOString();
+  const okBefore = new Date(now - THUMBTACK_SWEEP_RETRY_AFTER_MS).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT t.negotiation_id, t.lead_id, l.raw_json
+         FROM thumbtack_ingest t JOIN leads l ON l.id = t.lead_id
+        WHERE t.status = 'created'
+          AND t.created_at >= ?
+          AND COALESCE(t.forward_attempts, 0) < ?
+          AND (t.forward_last_ok_at IS NULL OR t.forward_last_ok_at <= ?)
+        ORDER BY t.created_at DESC`,
+    )
+    .all(since, THUMBTACK_SWEEP_MAX_ATTEMPTS, okBefore) as { negotiation_id: string; lead_id: string; raw_json: string | null }[];
+  for (const row of rows) {
+    let p: ParsedThumbtack | null = null;
+    try {
+      const stored = JSON.parse(row.raw_json || "null") as Record<string, unknown> | null;
+      p = parseThumbtackEvent(stored && typeof stored === "object" && "thumbtack" in stored ? stored.thumbtack : stored);
+    } catch {
+      p = null;
+    }
+    if (!p || p.isTest) continue;
+    if (!p.negotiationId) p.negotiationId = row.negotiation_id;
+    const res = forwardThumbtackToReplyRoutine(p, opts.env, opts.fetchImpl ?? fetch, "sweep");
+    if (!res) return { forwarded: null, reason: "not configured" };
+    const r = await res;
+    return { forwarded: row.negotiation_id, ok: r.ok, status: r.status };
+  }
+  return { forwarded: null, reason: "nothing to forward" };
+}
+
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+let sweepRunning = false;
+
+/** Start the 10-minute sweep (first run 10 minutes after boot). No-op when the routine env vars are missing. */
+export function startThumbtackReplySweep(): void {
+  if (sweepTimer) return;
+  if (!process.env.THUMBTACK_REPLY_ROUTINE_URL?.trim() || !process.env.THUMBTACK_REPLY_ROUTINE_SECRET?.trim()) {
+    console.log("[thumbtack] reply sweep not started: reply routine not configured");
+    return;
+  }
+  sweepTimer = setInterval(() => {
+    if (sweepRunning) return;
+    sweepRunning = true;
+    sweepThumbtackReplyForwards()
+      .then((r) => {
+        if (r.forwarded) console.log("[thumbtack] sweep re-forwarded " + r.forwarded + " -> " + (r.status ?? r.reason ?? ""));
+      })
+      .catch((err) => console.log("[thumbtack] sweep error: " + (err instanceof Error ? err.message : String(err)).slice(0, 200)))
+      .finally(() => {
+        sweepRunning = false;
+      });
+  }, THUMBTACK_SWEEP_INTERVAL_MS);
+  sweepTimer.unref?.();
+  console.log("[thumbtack] reply sweep started: every 10 min, newest eligible lead, max 3 attempts, 6 h window");
 }
 
 // ---------------------------------------------------------------- ingest

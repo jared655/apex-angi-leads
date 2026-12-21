@@ -79,7 +79,7 @@ async function registerRemotePushInStandaloneBuild(): Promise<"native" | "unavai
 
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("leads", {
-      name: "New Angi leads",
+      name: "New leads",
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: "#C6A15B",

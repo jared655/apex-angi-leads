@@ -82,6 +82,7 @@ import { runWebsiteLeadsJob } from "./automation/websiteLeads.ts";
 import { runIcTextJob } from "./automation/icText.ts";
 import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.ts";
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
+import { metaLeadsStatus, registerMetaLeadRoutes } from "./metaLeads.ts";
 
 seedUsers();
 seedDemoAccount();
@@ -117,7 +118,7 @@ app.use(
   "*",
   cors({
     origin: "*",
-    allowHeaders: ["Content-Type", "Authorization", "X-API-KEY"],
+    allowHeaders: ["Content-Type", "Authorization", "X-API-KEY", "X-Hub-Signature-256"],
     allowMethods: ["GET", "POST", "PATCH", "PUT", "OPTIONS"],
   })
 );
@@ -160,7 +161,9 @@ app.get("/health", (c) =>
     service: "apex-drafting-api",
     revision: getSyncRevision(),
     unclaimed: inboxCount(),
+    unclaimedMeta: (db.prepare("SELECT COUNT(*) AS n FROM leads WHERE stage = 'unclaimed' AND source = 'meta'").get() as { n: number }).n,
     angi: angiStatus(),
+    metaLeads: metaLeadsStatus(),
     dialerState: true,
     flags: flagSnapshot(),
   })
@@ -546,6 +549,8 @@ app.post("/import/csv", async (c) => {
     return c.json({ error: `CSV parse failed: ${err instanceof Error ? err.message : String(err)}` }, 400);
   }
 });
+
+registerMetaLeadRoutes(app);
 
 app.post("/webhooks/angi", async (c) => {
   const expected = getAngiConfig().webhookKey;

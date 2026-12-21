@@ -574,6 +574,7 @@ def test_unclaimed_payload_is_name_and_state_only(tmp_path, monkeypatch):
         "description": "Secret scope",
         "angiUrl": "https://example.com",
         "stage": "unclaimed",
+        "source": "meta",
     }
     _wire(monkeypatch, pipe=_pipe(unclaimed=[rich]))
     d = Dialer(db_path=tmp_path / "t.sqlite")
@@ -584,9 +585,10 @@ def test_unclaimed_payload_is_name_and_state_only(tmp_path, monkeypatch):
     u = rows[0]
     assert u["name"] == "Long Name Person"
     assert u["state"] == "CA"
+    assert u["source"] == "meta"
     for k in ("phone", "e164", "email", "address", "scope", "description", "angiUrl", "lastNote"):
         assert k not in u, k
-    assert set(u.keys()) <= {"id", "name", "state", "listName", "stage"}
+    assert set(u.keys()) <= {"id", "name", "state", "listName", "stage", "source"}
     d.shutdown()
 
 

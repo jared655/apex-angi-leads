@@ -2403,7 +2403,8 @@
   }
 
   function sourceBadge(l) {
-    const src = (l && l.source) || ({ upload: "Uploaded", website: "Website", thumbtack: "Thumbtack", angi: "Angi" })[(l && l.inbox) || "angi"] || "Angi";
+    let src = (l && l.source) || ({ upload: "Uploaded", website: "Website", thumbtack: "Thumbtack", angi: "Angi" })[(l && l.inbox) || "angi"] || "Angi";
+    if (/^(meta|facebook|instagram)/i.test(String(src).trim())) src = "Meta";
     return '<span class="badge source source-' + esc(String(src).toLowerCase()) + '" title="Where this lead came from">' + esc(src) + '</span>';
   }
 

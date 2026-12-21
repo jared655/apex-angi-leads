@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Badge } from "@/components/Ui";
-import { timeAgo } from "@/lib/format";
+import { leadSourceLabel, timeAgo } from "@/lib/format";
 import { colors } from "@/lib/theme";
 import type { Lead } from "@/lib/types";
 
@@ -16,6 +16,7 @@ export function LeadCard({ lead, onPress, extra, limited }: { lead: Lead; onPres
       {location ? <Text style={styles.loc}>{location}</Text> : null}
       <View style={styles.flags}>
         {lead.stage === "unclaimed" ? <Badge label="New" tone="brass" /> : null}
+        {lead.source ? <Badge label={leadSourceLabel(lead.source)} tone="info" /> : null}
         {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
         {lead.stage === "claimed" && lead.needsFollowUp ? <Badge label="Follow up" tone="warn" /> : null}
         {lead.stage === "claimed" && !lead.needsFollowUp ? <Badge label="Active" tone="info" /> : null}

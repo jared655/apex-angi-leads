@@ -122,7 +122,10 @@ const BUCKET_LABEL: Record<string, string> = {
 
 const SOURCE_LABEL: Record<string, string> = { angi: "Angi", website: "Website", upload: "Uploaded", thumbtack: "Thumbtack" };
 
-function sourceLabel(inbox: string | undefined): string {
+function sourceLabel(inbox: string | undefined, source?: string | null): string {
+  // Meta Instant Form leads share the Angi inbox internally; label them by their source.
+  const raw = String(source || "").trim().toLowerCase();
+  if (raw === "meta" || raw.startsWith("meta-") || raw === "facebook" || raw === "instagram") return "Meta";
   return SOURCE_LABEL[inbox || "angi"] || "Angi";
 }
 
@@ -136,7 +139,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
       stage: "unclaimed",
       manualCallOk: false,
       inbox: lead.inbox,
-      source: sourceLabel(lead.inbox),
+      source: sourceLabel(lead.inbox, lead.source),
       ...(lead.noPhone ? { noPhone: true } : {}),
     };
   }
@@ -162,7 +165,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     manualCallOk: Boolean(normalizePhone(phone)),
     doNotContact: false,
     inbox: lead.inbox,
-    source: sourceLabel(lead.inbox),
+    source: sourceLabel(lead.inbox, lead.source),
     ...(normalizePhone(phone) ? {} : { noPhone: true, skipReason: "no_phone" }),
   };
 }

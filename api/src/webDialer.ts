@@ -26,6 +26,7 @@ export type DialerLead = {
   scope?: string | null;
   description?: string | null;
   stage?: string;
+  source?: string | null;
   listName: string;
   needsFollowUp?: boolean;
   followUpDate?: string | null;
@@ -84,6 +85,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
       state: lead.state,
       listName: "unclaimed",
       stage: "unclaimed",
+      source: lead.source,
       manualCallOk: false,
     };
   }
@@ -100,6 +102,7 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     scope: lead.service,
     description: lead.description,
     stage: lead.stage,
+    source: lead.source,
     listName,
     needsFollowUp: lead.needsFollowUp,
     followUpDate: lead.followUpDate,

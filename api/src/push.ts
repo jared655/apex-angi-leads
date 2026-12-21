@@ -1,6 +1,7 @@
 import { Expo, type ExpoPushMessage } from "expo-server-sdk";
 import { listUsers } from "./auth.ts";
 import type { LeadPublic } from "./types.ts";
+import { newLeadPushTitle } from "./leadSource.ts";
 
 const expo = new Expo();
 
@@ -21,7 +22,7 @@ export async function notifyNewLead(lead: LeadPublic): Promise<void> {
     messages.push({
       to: token,
       sound: "default",
-      title: "New Angi lead",
+      title: newLeadPushTitle(lead.source),
       body: `${lead.customerName}${lead.service ? ` · ${lead.service}` : ""}`,
       data: { leadId: lead.id, type: "lead.created" },
       channelId: "leads",

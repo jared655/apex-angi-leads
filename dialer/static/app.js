@@ -2209,14 +2209,38 @@
     }
     const on = sel && l.id === sel ? " selected" : "";
     const done = (l.alreadyDialedToday || l.skipReason === "already_called_today") ? " done" : "";
-    return `<div class="item selectable${on}${done}" data-lead-id="${esc(l.id)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${badges.join(" ")}</div></div></div>`;
+    return `<div class="item selectable${on}${done}" data-lead-id="${esc(l.id)}"><div class="row"><div><div class="nm">${esc(l.name)}</div>${ad ? `<div class="ad">${esc(ad)}</div>` : ""}</div><div class="item-side">${l.source ? sourceBadge(l) + " " : ""}${badges.join(" ")}</div></div></div>`;
+  }
+
+  function sourceLabel(l) {
+    const raw = String((l && (l.sourceLabel || l.source)) || "").trim();
+    const key = raw.toLowerCase();
+    if (!raw) return "";
+    if (key === "meta" || key.startsWith("meta-") || key === "facebook" || key === "instagram") return "Meta";
+    if (key === "website" || key.startsWith("website")) return "Website";
+    if (key === "thumbtack" || key.startsWith("thumbtack")) return "Thumbtack";
+    if (key === "uploaded" || key === "csv" || key === "upload" || key === "import" || key === "manual-json") return "Uploaded";
+    if (key === "angi" || key.startsWith("angi") || key === "seed") return "Angi";
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }
+
+  function sourceCssKey(l) {
+    const label = sourceLabel(l).toLowerCase();
+    if (label === "meta" || label === "website" || label === "thumbtack" || label === "uploaded" || label === "angi") return label;
+    return "other";
+  }
+
+  function sourceBadge(l) {
+    const label = sourceLabel(l);
+    if (!label) return "";
+    return '<span class="badge source source-' + esc(sourceCssKey(l)) + '" title="Where this lead came from">' + esc(label) + "</span>";
   }
 
   function newLeadItem(l, sel) {
     const st = (l.state || "").trim();
     const stClass = st ? "st" : "st unknown";
     const stLabel = st || "—";
-    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div><span class="${stClass}">${esc(stLabel)}</span></div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
+    return `<div class="new-lead" data-lead-id="${esc(l.id)}"><div class="who"><div class="nm" title="${esc(l.name)}">${esc(l.name)}</div>${sourceBadge(l)}<span class="${stClass}">${esc(stLabel)}</span></div><button class="btn btn-gold claim-btn" type="button" data-claim="${esc(l.id)}">Claim</button></div>`;
   }
 
   function maybeAlertNewLeads(arrivals) {

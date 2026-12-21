@@ -14,7 +14,7 @@ import { Badge, Button } from "@/components/Ui";
 import { useAuth } from "@/context/AuthContext";
 import { useLeads } from "@/context/LeadsContext";
 import { api, ApiError } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
+import { formatWhen, leadSourceLabel } from "@/lib/format";
 import { colors } from "@/lib/theme";
 import type { Lead } from "@/lib/types";
 
@@ -101,7 +101,7 @@ export default function LeadDetailScreen() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <Text style={styles.kicker}>{lead.service || "Angi lead"}</Text>
+        <Text style={styles.kicker}>{lead.service || `${leadSourceLabel(lead.source)} lead`}</Text>
         <Text style={styles.name}>{lead.customerName}</Text>
         <View style={styles.badges}>
           {lead.stage === "unclaimed" ? <Badge label="Unclaimed" tone="brass" /> : null}
@@ -116,11 +116,11 @@ export default function LeadDetailScreen() {
         <Row label="Phone" value={lead.phone} onPress={lead.phone ? () => Linking.openURL(`tel:${lead.phone}`) : undefined} />
         <Row label="Email" value={lead.email} onPress={lead.email ? () => Linking.openURL(`mailto:${lead.email}`) : undefined} />
         <Row label="Address" value={location} />
-        <Row label="Angi ID" value={lead.externalId} />
-        <Row label="Angi URL" value={lead.angiUrl} onPress={lead.angiUrl ? () => Linking.openURL(lead.angiUrl!) : undefined} />
+        <Row label={leadSourceLabel(lead.source) === "Angi" ? "Angi ID" : "Lead ID"} value={lead.externalId} />
+        {lead.angiUrl ? <Row label="Angi URL" value={lead.angiUrl} onPress={() => Linking.openURL(lead.angiUrl!)} /> : null}
         <Row label="Received" value={formatWhen(lead.createdAt)} />
         <Row label="Claimed" value={lead.claimedByName ? `${lead.claimedByName} · ${formatWhen(lead.claimedAt)}` : "—"} />
-        <Row label="Source" value={lead.source} />
+        <Row label="Source" value={leadSourceLabel(lead.source)} />
       </View>
 
       {lead.description ? (

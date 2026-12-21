@@ -370,6 +370,23 @@ input:focus { border-color: var(--gold); }
 .item .badge.client { color: var(--gold); border-color: #5a4a16; }
 .item .badge.fu { color: #9ec5ff; border-color: #2c4670; }
 .item .badge.fu.late { color: var(--gold-2); border-color: #5a4a16; }
+.badge.source {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #3a445c;
+  color: #9aa6bf;
+  white-space: nowrap;
+}
+.badge.source.source-angi { color: #9ec5ff; border-color: #2c4670; }
+.badge.source.source-website { color: #7fe0a8; border-color: #25573b; }
+.badge.source.source-uploaded { color: var(--gold); border-color: #5a4a16; }
+.badge.source.source-thumbtack { color: #ffb27a; border-color: #6b3d1c; }
+.badge.source.source-meta { color: #8ab4ff; border-color: #2a4a8a; }
 .item .badge.fu-na {
   color: #ffd0d0;
   border-color: #5a2226;

@@ -12,6 +12,18 @@ export function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
+export function leadSourceLabel(source: string | null | undefined): string {
+  const raw = String(source || "").trim();
+  const key = raw.toLowerCase();
+  if (!raw) return "Angi";
+  if (key === "meta" || key.startsWith("meta-") || key === "facebook" || key === "instagram") return "Meta";
+  if (key === "website" || key.startsWith("website")) return "Website";
+  if (key === "thumbtack" || key.startsWith("thumbtack")) return "Thumbtack";
+  if (key === "uploaded" || key === "csv" || key === "upload" || key === "import" || key === "manual-json") return "Uploaded";
+  if (key === "angi" || key.startsWith("angi") || key === "seed") return "Angi";
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
 export function formatWhen(iso: string | null): string {
   if (!iso) return "—";
   const date = new Date(iso);

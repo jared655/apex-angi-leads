@@ -444,6 +444,7 @@ def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | 
             "state": region,
             "listName": "unclaimed",
             "stage": "unclaimed",
+            "source": lead.get("source"),
         }
 
     lna = last_no_answer_at(lead)
@@ -472,6 +473,7 @@ def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | 
         "description": lead.get("description"),
         "angiUrl": lead.get("angiUrl"),
         "stage": lead.get("stage"),
+        "source": lead.get("source"),
         "lastNoAnswerAt": lna.isoformat() if lna else None,
         "updatedAt": lead.get("updatedAt"),
         "skipReason": auto_block,

@@ -125,3 +125,10 @@ export function bumpSyncRevision(): number {
 export function getSyncRevision(): number {
   return Number(getSetting("sync_revision") || "0");
 }
+
+/** Move a lead's updated_at forward after a change that the export copies (attempts, outcomes). */
+export function touchLeadUpdatedAt(leadId: string): void {
+  const id = String(leadId || "").trim();
+  if (!id) return;
+  db.prepare("UPDATE leads SET updated_at = ? WHERE id = ?").run(nowIso(), id);
+}

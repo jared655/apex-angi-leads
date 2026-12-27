@@ -44,6 +44,10 @@ Angi live sync (cookie poll is the reliable path; password login is usually bloc
 - `ANGI_PASSWORD` (optional)
 - `ANGI_WEBHOOK_KEY` (optional; CRM webhook)
 
+Read-only lead export (`GET /api/export/leads`). Create the value yourself; never commit it:
+
+- `LEADS_EXPORT_KEY` (at least 32 random bytes). Unset, empty, or shorter than 32 bytes: the export answers 404. Send it as `Authorization: Bearer <key>`. It is not a user login.
+
 Meta Instant Lead Form webhook (`GET`/`POST /api/webhooks/meta-leads`). New Meta leads land unclaimed in New Leads:
 
 - `META_WEBHOOK_VERIFY_TOKEN` (the verify token you enter in the Meta App webhook setup)

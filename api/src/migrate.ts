@@ -73,4 +73,8 @@ CREATE TABLE IF NOT EXISTS app_invites (
 `);
   // Undo for Bad Phone Number: what the lead looked like before its last number was removed.
   addColumn(db, "lead_phones", "prev_lead_state", "TEXT");
+
+  // Soft-delete stamp for the read-only lead export. Existing rows stay; nothing in the dialer sets this today.
+  addColumn(db, "leads", "deleted_at", "TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_leads_updated_id ON leads(updated_at, id)");
 }

@@ -43,6 +43,13 @@ Angi live sync (cookie poll is the reliable path; password login is usually bloc
 - `ANGI_SESSION_COOKIE`
 - `ANGI_PASSWORD` (optional)
 - `ANGI_WEBHOOK_KEY` (optional; CRM webhook)
+
+Meta Instant Lead Form webhook (`GET`/`POST /api/webhooks/meta-leads`). New Meta leads land unclaimed in New Leads:
+
+- `META_WEBHOOK_VERIFY_TOKEN` (the verify token you enter in the Meta App webhook setup)
+- `META_APP_SECRET` (used to check `X-Hub-Signature-256`)
+- `META_PAGE_ACCESS_TOKEN` (Page token with `leads_retrieval` so the API can fetch `field_data`)
+- `META_GRAPH_VERSION` (optional, default `v21.0`)
 - `ANGI_CALLER_ID` (optional if the leads URL already contains `/angiLeads/<id>/` or `/app/h/<id>/`)
 - `ANGI_LEADS_API_URL` (optional; treat as secret if it includes account ids)
 

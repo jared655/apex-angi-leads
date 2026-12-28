@@ -6,6 +6,7 @@
 import { findUserById, repSignName } from "./auth.ts";
 import { quoUsePhoneNumberId } from "./flags.ts";
 import { renderTemplate } from "./templates.ts";
+import { classifyLeadSource, noAnswerSmsBody } from "./leadSource.ts";
 
 const DEFAULT_NO_ANSWER_MESSAGE =
   "Hello, This is apex drafting, we received your request through angi, When would be a good time for us to reach out?";
@@ -96,7 +97,11 @@ export function firstContactMessageBody(customerName: string | null | undefined,
   return renderTemplate("first_contact", { first, rep: repName || "Jared" });
 }
 
-function buildMessageBody(customerName: string | null | undefined): string {
+function buildMessageBody(customerName: string | null | undefined, source?: string | null): string {
+  const kind = classifyLeadSource(source);
+  if (kind !== "angi") {
+    return noAnswerSmsBody(source, customerName);
+  }
   const template = process.env.QUO_NO_ANSWER_MESSAGE || DEFAULT_NO_ANSWER_MESSAGE;
   if (!template.includes("{name}")) return template;
   const first = (customerName || "").trim().split(/\s+/)[0] || "";
@@ -164,6 +169,7 @@ export async function trySendNoAnswerSms(opts: {
   /** True the first time we reach out to this lead: send the named, friendlier text. */
   firstContact?: boolean;
   repName?: string;
+  source?: string | null;
 }): Promise<SmsResult> {
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) {
@@ -192,7 +198,7 @@ export async function trySendNoAnswerSms(opts: {
   }
   const content = opts.firstContact
     ? firstContactMessageBody(opts.customerName, named || "Jared")
-    : buildMessageBody(opts.customerName);
+    : buildMessageBody(opts.customerName, opts.source);
   const result = await sendQuoSms({ from, to, content });
   if (result.ok) {
     return { status: "sent", detail: `SMS sent from ${from} to ${to}` };

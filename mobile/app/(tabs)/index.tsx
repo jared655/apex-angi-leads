@@ -87,7 +87,7 @@ export default function DeskScreen() {
       ) : null}
       {loading ? <LoadingBlock /> : null}
       {!loading && error ? <ErrorBlock message={error} onRetry={refresh} /> : null}
-      {!loading && !error && rows.length === 0 ? <EmptyState title="Nothing in this bucket" body="Pull to refresh. New Angi and CSV leads land in New Leads." /> : null}
+      {!loading && !error && rows.length === 0 ? <EmptyState title="Nothing in this bucket" body="Pull to refresh. New Angi, Website, Thumbtack, Uploaded, and Meta leads land in New Leads." /> : null}
       {rows.map((lead) => (
         <LeadCard
           key={lead.id}

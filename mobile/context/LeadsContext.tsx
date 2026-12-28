@@ -102,7 +102,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
           const previousInbox = inboxCount.current;
           await refresh();
           if (state.unclaimed > previousInbox) {
-            setBanner("New Angi lead in the unclaimed inbox");
+            setBanner("New lead in the unclaimed inbox");
           }
         }
       } catch {
@@ -124,7 +124,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
         source.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data) as { type?: string; revision?: number };
-            if (payload.type === "lead.created") setBanner("New Angi lead in the unclaimed inbox");
+            if (payload.type === "lead.created") setBanner("New lead in the unclaimed inbox");
             if (typeof payload.revision === "number" && payload.revision !== revision.current) {
               void refresh();
             }

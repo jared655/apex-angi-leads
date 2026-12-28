@@ -2,6 +2,15 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { isRunningInExpoGo } from "expo";
 import { api } from "./api";
+import { getItem, removeItem, setItem } from "./storage";
+
+const PUSH_TOKEN_KEY = "apex.pushToken";
+export const LEADS_CHANNEL_ID = "leads";
+
+type NotificationData = {
+  leadId?: string;
+  type?: string;
+};
 
 /**
  * Expo Go (store client) — not a development or production binary.
@@ -27,6 +36,51 @@ export function canRegisterRemotePush(): boolean {
   if (Platform.OS === "web") return false;
   if (isExpoGoClient()) return false;
   return true;
+}
+
+async function loadNotifications() {
+  return import("expo-notifications");
+}
+
+async function ensureAndroidChannel(Notifications: typeof import("expo-notifications")): Promise<void> {
+  if (Platform.OS !== "android") return;
+  await Notifications.setNotificationChannelAsync(LEADS_CHANNEL_ID, {
+    name: "New leads",
+    importance: Notifications.AndroidImportance.MAX,
+    sound: "default",
+    enableVibrate: true,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: "#C6A15B",
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    bypassDnd: false,
+  });
+}
+
+/** Foreground alerts + Android channel. Safe to call on launch. Never throws. */
+export async function configureNotifications(): Promise<void> {
+  try {
+    if (!canRegisterRemotePush()) return;
+    const Notifications = await loadNotifications();
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+    await ensureAndroidChannel(Notifications);
+  } catch (err) {
+    console.warn("[apex] Notification setup skipped", err);
+  }
+}
+
+function projectId(): string | undefined {
+  return (
+    Constants.easConfig?.projectId ??
+    (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId
+  );
 }
 
 /**
@@ -57,42 +111,69 @@ async function registerRemotePushInStandaloneBuild(): Promise<"native" | "unavai
   const Device = await import("expo-device");
   if (!Device.isDevice) return "unavailable";
 
-  const Notifications = await import("expo-notifications");
-
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
-  });
+  const Notifications = await loadNotifications();
+  await configureNotifications();
 
   const existing = await Notifications.getPermissionsAsync();
   let status = existing.status;
   if (status !== "granted") {
-    const asked = await Notifications.requestPermissionsAsync();
+    const asked = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
     status = asked.status;
   }
   if (status !== "granted") return "unavailable";
 
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("leads", {
-      name: "New Angi leads",
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#C6A15B",
-    });
-  }
+  await ensureAndroidChannel(Notifications);
 
-  const projectId =
-    Constants.easConfig?.projectId ??
-    (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId;
-  const token = (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
+  const id = projectId();
+  const token = (await Notifications.getExpoPushTokenAsync(id ? { projectId: id } : undefined)).data;
   await api("/auth/push-token", {
     method: "POST",
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, platform: Platform.OS }),
   });
+  await setItem(PUSH_TOKEN_KEY, token);
   return "native";
+}
+
+/** Drop this device from the broadcast list. Call before clearing the session. */
+export async function unregisterPushToken(): Promise<void> {
+  try {
+    if (!canRegisterRemotePush()) return;
+    const stored = await getItem(PUSH_TOKEN_KEY);
+    await api("/auth/push-token/unregister", {
+      method: "POST",
+      body: JSON.stringify(stored ? { token: stored } : {}),
+    });
+  } catch (err) {
+    console.warn("[apex] Push unregister skipped", err);
+  } finally {
+    await removeItem(PUSH_TOKEN_KEY).catch(() => undefined);
+  }
+}
+
+export function leadIdFromNotificationData(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const leadId = (data as NotificationData).leadId;
+  return typeof leadId === "string" && leadId.trim() ? leadId.trim() : null;
+}
+
+export async function subscribeToNotificationTaps(
+  onOpen: (leadId: string | null) => void
+): Promise<() => void> {
+  if (!canRegisterRemotePush()) return () => undefined;
+  try {
+    const Notifications = await loadNotifications();
+    const last = await Notifications.getLastNotificationResponseAsync();
+    if (last) {
+      onOpen(leadIdFromNotificationData(last.notification.request.content.data));
+    }
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      onOpen(leadIdFromNotificationData(response.notification.request.content.data));
+    });
+    return () => sub.remove();
+  } catch (err) {
+    console.warn("[apex] Notification tap listener skipped", err);
+    return () => undefined;
+  }
 }

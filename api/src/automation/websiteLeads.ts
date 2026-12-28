@@ -18,6 +18,7 @@ import { classifyLead, parseLeadBody, type ParsedLead } from "./leadParser.ts";
 import { gmailCredsFromEnv, ImapMailSource, labelPresent, SmtpMailSender, type MailMessage, type MailSender, type MailSource } from "./mail.ts";
 import { createWebsiteRow, decideDuplicate, notionCfgFromEnv, type NotionCfg } from "./notionPipeline.ts";
 import { notifyFlags } from "./notify.ts";
+import { scheduleWebsiteLeadPush } from "../push.ts";
 import { logEvent } from "./store.ts";
 import { AUTO_REPLY_CC, AUTO_REPLY_FROM_NAME, AUTO_REPLY_SUBJECT, firstNameOf, renderAutoReply } from "./templates.ts";
 
@@ -299,6 +300,14 @@ async function processLead(msg: MailMessage, mode: JobMode, deps: WebsiteDeps): 
   }
 
   upsert(leadId, { ...base, notion_status: notionStatus, notion_page_id: notionPage, notion_detail: notionDetail, reply_status: replyStatus, reply_detail: replyDetail, reply_sent_at: sentAt });
+  if (mode === "live" && !existing) {
+    scheduleWebsiteLeadPush({
+      name: lead.name,
+      location: lead.projectLocation,
+      project: lead.projectType,
+      leadId,
+    });
+  }
   return { leadId, name: lead.name, verdict: "ok", reasons: [], canned: cls.canned, notion: notionStatus, reply: replyStatus };
 }
 

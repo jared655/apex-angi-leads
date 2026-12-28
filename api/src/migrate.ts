@@ -70,6 +70,23 @@ CREATE TABLE IF NOT EXISTS app_invites (
   sent_at TEXT,
   expires_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  platform TEXT,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_push_tokens_user ON push_tokens(user_id);
+`);
+
+  db.exec(`
+INSERT INTO push_tokens (token, user_id, platform, updated_at)
+SELECT expo_push_token, id, NULL, created_at
+FROM users
+WHERE expo_push_token IS NOT NULL AND TRIM(expo_push_token) != ''
+ON CONFLICT(token) DO NOTHING
 `);
   // Undo for Bad Phone Number: what the lead looked like before its last number was removed.
   addColumn(db, "lead_phones", "prev_lead_state", "TEXT");

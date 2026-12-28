@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { registerPushToken } from "@/lib/notifications";
+import { registerPushToken, unregisterPushToken } from "@/lib/notifications";
 import { clearSession, getStoredUser, getToken, setSession } from "@/lib/storage";
 import type { User } from "@/lib/types";
 
@@ -97,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
+    await unregisterPushToken();
     await clearSession();
     setUser(null);
     setTeammates([]);

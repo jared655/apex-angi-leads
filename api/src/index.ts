@@ -16,7 +16,6 @@ import {
   loginIsLimited,
   loginRateClear,
   loginRateFail,
-  savePushToken,
   seedUsers,
   signToken,
   toPublicUser,
@@ -77,6 +76,7 @@ import {
 import { sendIntakeEmail } from "./gmail.ts";
 import { isIntakeTemplateId, type IntakeTemplateId } from "./intakeTemplates.ts";
 import { notifyClaimed, notifyUploadedClaim } from "./push.ts";
+import { registerPushToken, unregisterPushToken } from "./pushTokens.ts";
 import { angiStatus, buildDemoLead, ingestLeads, restartAngiPoller, startAngiPoller, syncFromAngi } from "./sync/angi.ts";
 import { clearAngiSettings, getAngiConfig, saveAngiSettings } from "./sync/credentials.ts";
 import { normalizeMany, rowsFromCsv } from "./sync/normalize.ts";
@@ -234,8 +234,52 @@ app.post("/auth/push-token", async (c) => {
   try {
     const user = requireUser(c);
     const body = await c.req.json().catch(() => ({}));
+    const token = body.token ? String(body.token) : "";
+    const platform = body.platform ? String(body.platform) : null;
+    if (!token) {
+      unregisterPushToken(user.id, null);
+      return c.json({ ok: true });
+    }
+    const result = registerPushToken(user.id, token, platform);
+    if (!result.ok) return c.json({ error: result.error }, 400);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+});
+
+app.post("/auth/push-token/unregister", async (c) => {
+  try {
+    const user = requireUser(c);
+    const body = await c.req.json().catch(() => ({}));
     const token = body.token ? String(body.token) : null;
-    savePushToken(user.id, token);
+    unregisterPushToken(user.id, token);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+});
+
+app.post("/push/register", async (c) => {
+  try {
+    const user = requireUser(c);
+    const body = await c.req.json().catch(() => ({}));
+    const token = body.token ? String(body.token) : "";
+    const platform = body.platform ? String(body.platform) : null;
+    const result = registerPushToken(user.id, token, platform);
+    if (!result.ok) return c.json({ error: result.error }, result.error === "Unauthorized" ? 401 : 400);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+});
+
+app.post("/push/unregister", async (c) => {
+  try {
+    const user = requireUser(c);
+    const body = await c.req.json().catch(() => ({}));
+    const token = body.token ? String(body.token) : null;
+    unregisterPushToken(user.id, token);
     return c.json({ ok: true });
   } catch {
     return c.json({ error: "Unauthorized" }, 401);
@@ -643,7 +687,7 @@ app.post("/webhooks/angi", async (c) => {
   const body = await c.req.json().catch(() => null);
   const leads = normalizeMany(body, "angi-webhook");
   if (!leads.length) return c.json({ error: "Unrecognized Angi payload" }, 400);
-  const result = await ingestLeads(leads, "import");
+  const result = await ingestLeads(leads, "import", { bulkNotify: false });
   return c.json(result);
 });
 

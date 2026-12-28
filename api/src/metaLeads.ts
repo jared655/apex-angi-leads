@@ -10,7 +10,6 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Hono } from "hono";
 import { db } from "./db.ts";
 import { addLeadEvent, getLead, getLeadByExternalId, insertNormalizedLead } from "./leads.ts";
-import { notifyNewLead } from "./push.ts";
 import { normalizePhone } from "./quo.ts";
 import type { InterviewItem, LeadRow, NormalizedLead } from "./types.ts";
 
@@ -326,7 +325,6 @@ export async function ingestMetaLeadgen(value: MetaLeadgenValue): Promise<MetaIn
   if (!row || row.stage !== "unclaimed" || row.claimed_by) {
     throw new Error("Meta lead was not saved as unclaimed");
   }
-  if (inserted.created) void notifyNewLead(inserted.lead);
   return {
     leadgenId,
     created: inserted.created,

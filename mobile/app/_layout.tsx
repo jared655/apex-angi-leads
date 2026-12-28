@@ -7,6 +7,7 @@ import "react-native-reanimated";
 
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { LeadsProvider } from "@/context/LeadsContext";
+import { configureNotifications, subscribeToNotificationTaps } from "@/lib/notifications";
 import { colors } from "@/lib/theme";
 
 export { ErrorBoundary } from "expo-router";
@@ -31,11 +32,27 @@ function Gate({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
+    void configureNotifications();
+  }, []);
+
+  useEffect(() => {
     if (loading) return;
     const onLogin = segments[0] === "login";
     if (!user && !onLogin) router.replace("/login");
     if (user && onLogin) router.replace("/(tabs)");
   }, [user, loading, segments, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    let unsubscribe: () => void = () => undefined;
+    void subscribeToNotificationTaps((leadId) => {
+      if (leadId) router.push(`/lead/${leadId}`);
+      else router.replace("/(tabs)");
+    }).then((stop) => {
+      unsubscribe = stop;
+    });
+    return () => unsubscribe();
+  }, [user, router]);
 
   if (loading) {
     return (

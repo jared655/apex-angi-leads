@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { db, nowIso } from "./db.ts";
 import { normalizePhone } from "./quo.ts";
 import { insertNormalizedLead } from "./leads.ts";
+import { withUploadNotifyBatch } from "./push.ts";
 import { listTemplates, updateTemplate } from "./templates.ts";
 import { setInviteCode } from "./backfill.ts";
 import { listUsers, setUserPassword, setUserRole, setUserStatus, toPublicUser } from "./auth.ts";
@@ -97,39 +98,41 @@ export function previewCsv(text: string, mapping?: ColumnMap): { headers: string
 }
 
 export function commitCsv(text: string, mapping?: ColumnMap): { created: number; skipped: number; duplicates: number; errors: string[] } {
-  const preview = previewCsv(text, mapping);
-  let created = 0;
-  let duplicates = 0;
-  let skipped = 0;
-  const errors: string[] = [];
-  for (const row of preview.rows) {
-    if (row.error) {
-      skipped += 1;
-      errors.push(`Line ${row.line}: ${row.error}`);
-      continue;
+  return withUploadNotifyBatch(() => {
+    const preview = previewCsv(text, mapping);
+    let created = 0;
+    let duplicates = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+    for (const row of preview.rows) {
+      if (row.error) {
+        skipped += 1;
+        errors.push(`Line ${row.line}: ${row.error}`);
+        continue;
+      }
+      if (row.duplicate) {
+        duplicates += 1;
+        continue;
+      }
+      const externalId = `csv-${phoneKey(row.phone) || randomUUID()}`;
+      const description = [row.project, row.notes].filter(Boolean).join("\n");
+      const result = insertNormalizedLead({
+        externalId,
+        customerName: row.name,
+        phone: row.phone,
+        email: row.email,
+        city: row.city,
+        state: row.state,
+        service: row.project,
+        description: description || null,
+        source: "csv",
+        createdAt: nowIso(),
+      });
+      if (result.created) created += 1;
+      else duplicates += 1;
     }
-    if (row.duplicate) {
-      duplicates += 1;
-      continue;
-    }
-    const externalId = `csv-${phoneKey(row.phone) || randomUUID()}`;
-    const description = [row.project, row.notes].filter(Boolean).join("\n");
-    const result = insertNormalizedLead({
-      externalId,
-      customerName: row.name,
-      phone: row.phone,
-      email: row.email,
-      city: row.city,
-      state: row.state,
-      service: row.project,
-      description: description || null,
-      source: "csv",
-      createdAt: nowIso(),
-    });
-    if (result.created) created += 1;
-    else duplicates += 1;
-  }
-  return { created, skipped, duplicates, errors };
+    return { created, skipped, duplicates, errors };
+  });
 }
 
 export function adminOverview() {

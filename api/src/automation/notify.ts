@@ -1,17 +1,10 @@
-import { Expo, type ExpoPushMessage } from "expo-server-sdk";
-import { listUsers } from "../auth.ts";
+import { notifyUserDevices } from "../push.ts";
 import { logEvent, markNotified, unnotifiedFlags } from "./store.ts";
 
-const expo = new Expo();
-
-/** Push a short alert to Jared's registered app token (never throws). */
+/** Push a short alert to Jared's registered app devices (never throws). */
 export async function pushToJared(title: string, body: string, data: Record<string, unknown> = {}): Promise<boolean> {
   try {
-    const user = listUsers().find((u) => u.id === "user_jared" && u.expo_push_token);
-    if (!user || !Expo.isExpoPushToken(user.expo_push_token!)) return false;
-    const msg: ExpoPushMessage = { to: user.expo_push_token!, sound: "default", title, body, data, channelId: "leads" };
-    for (const chunk of expo.chunkPushNotifications([msg])) await expo.sendPushNotificationsAsync(chunk);
-    return true;
+    return await notifyUserDevices("user_jared", title, body, data);
   } catch (err) {
     logEvent({ job: "notify", mode: "n/a", level: "error", event: "push_failed", detail: err instanceof Error ? err.message : String(err) });
     return false;

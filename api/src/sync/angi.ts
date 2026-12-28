@@ -10,7 +10,7 @@ import {
 import { extractEmailFromAngiHtml, lookupCustomerEmailFromDetail } from "./email.ts";
 import { getSetting, setSetting } from "../db.ts";
 import { emit } from "../bus.ts";
-import { notifyNewLead } from "../push.ts";
+import { beginUploadNotifyBatch, endUploadNotifyBatch } from "../push.ts";
 import { queueNotionRow } from "../automation/angiRows.ts";
 import { normalizeLead, normalizeMany } from "./normalize.ts";
 import { angiPollingReady, getAngiConfig, publicAngiStatusExtras } from "./credentials.ts";
@@ -275,23 +275,29 @@ function rememberSync(result: SyncResult): SyncResult {
 
 export async function ingestLeads(
   leads: NormalizedLead[],
-  mode: SyncResult["mode"]
+  mode: SyncResult["mode"],
+  opts?: { bulkNotify?: boolean }
 ): Promise<SyncResult> {
   let inserted = 0;
   let skipped = 0;
   let emailsFilled = 0;
+  const batchUploads = opts?.bulkNotify ?? mode === "import";
+  if (batchUploads) beginUploadNotifyBatch();
 
-  for (const lead of leads) {
-    const result = insertNormalizedLead(lead);
-    if (result.created) {
-      inserted += 1;
-      void notifyNewLead(result.lead);
-      // Instant Notion row: only genuinely new leads from the live poll. Queue write only; Notion work runs in the background.
-      if (mode === "poll") queueNotionRow(result.lead.id);
-    } else {
-      skipped += 1;
-      if (result.emailFilled) emailsFilled += 1;
+  try {
+    for (const lead of leads) {
+      const result = insertNormalizedLead(lead);
+      if (result.created) {
+        inserted += 1;
+        // Instant Notion row: only genuinely new leads from the live poll. Queue write only; Notion work runs in the background.
+        if (mode === "poll") queueNotionRow(result.lead.id);
+      } else {
+        skipped += 1;
+        if (result.emailFilled) emailsFilled += 1;
+      }
     }
+  } finally {
+    if (batchUploads) endUploadNotifyBatch();
   }
 
   emit({ type: "sync.completed", inserted, skipped });

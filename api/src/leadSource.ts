@@ -49,6 +49,3 @@ export function noAnswerSmsBody(source: string | null | undefined, customerName?
   return `${hello} this is APEX Drafting. We received your project request. When would be a good time for us to reach out?`;
 }
 
-export function newLeadPushTitle(source: string | null | undefined): string {
-  return `New ${leadSourceLabel(source)} lead`;
-}

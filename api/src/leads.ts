@@ -7,6 +7,7 @@ import { redactUnclaimedForReps } from "./flags.ts";
 import { trySendNoAnswerSms, type SmsResult } from "./quo.ts";
 import { captureAngiNotice, captureCustomerEmail } from "./sync/email.ts";
 import { queueSalesRepSync } from "./notionSalesRep.ts";
+import { noteLeadCreated } from "./push.ts";
 
 function fullAddress(row: Pick<LeadRow, "address_line1" | "city" | "state" | "zip">): string | null {
   const parts = [row.address_line1, [row.city, row.state].filter(Boolean).join(", "), row.zip]
@@ -296,6 +297,7 @@ export function insertNormalizedLead(input: NormalizedLead): { lead: LeadPublic;
   bumpSyncRevision();
   const lead = toPublicLead(getLead(id)!);
   emit({ type: "lead.created", leadId: id });
+  noteLeadCreated(lead);
   return { lead, created: true, emailFilled: Boolean(input.email) };
 }
 

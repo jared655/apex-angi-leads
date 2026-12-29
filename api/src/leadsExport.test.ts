@@ -1,5 +1,7 @@
 process.env.APEX_SKIP_LISTEN = "1";
 process.env.NODE_ENV = "development";
+// This test must not depend on a live Notion token. Claims still queue; sync stays off.
+delete process.env.NOTION_TOKEN;
 process.env.META_WEBHOOK_VERIFY_TOKEN = "apex-meta-verify";
 process.env.META_APP_SECRET = "apex-meta-secret";
 process.env.META_PAGE_ACCESS_TOKEN = "page-token-test";
@@ -35,6 +37,9 @@ const WRONG_KEY = randomBytes(32).toString("hex");
 process.env.LEADS_EXPORT_KEY = EXPORT_KEY;
 
 const { app } = await import("./index.ts");
+
+// Keep Notion/network out of this test even if a token is present in the environment.
+globalThis.fetch = (async () => new Response("{}", { status: 599 })) as typeof fetch;
 
 type ExportBody = {
   leads: Array<Record<string, unknown>>;
@@ -359,6 +364,9 @@ resetExportRateLimits();
   process.env.LEADS_EXPORT_KEY = EXPORT_KEY;
 }
 
+// Let any claim-triggered background work finish before inspecting logs.
+await new Promise((resolve) => setImmediate(resolve));
+await new Promise((resolve) => setTimeout(resolve, 20));
 restoreLogs();
 
 // 5. Logs show no key and no customer details.

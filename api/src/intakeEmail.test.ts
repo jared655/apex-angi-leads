@@ -1,5 +1,5 @@
 import { seedUsers } from "./auth.ts";
-import { mailboxForUser, sendIntakeEmail } from "./gmail.ts";
+import { intakeEmailHtml, mailboxForUser, sendIntakeEmail } from "./gmail.ts";
 import {
   composeProjectAddress,
   customerFirstName,
@@ -56,6 +56,26 @@ assert(filled.body.includes("Site & survey (critical for new builds)"), "new bui
 assert(INTAKE_TEMPLATES.remodel.body.includes("What we’re remodeling (scope)"), "remodel body is complete");
 assert(INTAKE_TEMPLATES.retroactive.body.includes("Existing evidence (please send everything you have)"), "retroactive evidence section present");
 assert(INTAKE_TEMPLATES.addition.body.includes("Will the addition share a roof"), "addition covers shared roof");
+
+const uploadPageSentence =
+  "You can also use our upload page to send your photos, video, measurements, a simple layout drawing and any city or HOA letters. It works from your phone and you don't need an account: https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa";
+for (const id of ["new_build", "remodel", "retroactive", "addition"] as const) {
+  assert(INTAKE_TEMPLATES[id].body.includes(uploadPageSentence), `${id} includes the client upload page sentence`);
+}
+assert(INTAKE_TEMPLATES.new_build.body.includes("Site visit needed, or do you have accurate survey/dimensions already?"), "new build keeps the site visit offer");
+assert(INTAKE_TEMPLATES.remodel.body.includes("Tell us if a field measure is needed."), "remodel keeps the field measure offer");
+assert(INTAKE_TEMPLATES.remodel.body.includes("Can we schedule a site measure if needed? Best days/times:"), "remodel keeps the site measure scheduling line");
+assert(INTAKE_TEMPLATES.retroactive.body.includes("Who will meet us on site if a measure is needed?"), "retroactive keeps the on-site measure line");
+assert(INTAKE_TEMPLATES.retroactive.body.includes("Confirm we can measure on site (date windows that work):"), "retroactive keeps the site measure confirmation");
+assert(INTAKE_TEMPLATES.addition.body.includes("Is a site visit / field measure needed, or do you already have accurate dimensions?"), "addition keeps the site visit / field measure offer");
+
+const uploadHtml = intakeEmailHtml(uploadPageSentence);
+assert(
+  uploadHtml.includes(
+    '<a href="https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa">https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa</a>'
+  ),
+  "HTML intake email makes the upload page URL a clickable link"
+);
 assert(
   fillPlaceholders("Hi [Customer Name] at [Project Address]", vars) ===
     "Hi Dana Holloway at 1109 E 11th St Austin, TX 78702",
@@ -127,13 +147,13 @@ const skippedNoTo = await sendIntakeEmail({
 assert(skippedNoTo.status === "skipped", "missing customer email skips send");
 
 process.env.GMAIL_JARED_APP_PASSWORD = "not-a-real-password";
-const captured: { subject: string; text: string; from: string; to: string }[] = [];
+const captured: { subject: string; text: string; html: string; from: string; to: string }[] = [];
 const sent = await sendIntakeEmail({
   lead: sold as LeadPublic,
   user: { id: "user_jared", displayName: "Jared" },
   templateId: "addition",
   send: async (opts) => {
-    captured.push({ subject: opts.subject, text: opts.text, from: opts.from, to: opts.to });
+    captured.push({ subject: opts.subject, text: opts.text, html: opts.html, from: opts.from, to: opts.to });
   },
 });
 assert(sent.status === "sent", `mocked send should succeed, got ${sent.status}: ${sent.detail}`);
@@ -142,6 +162,13 @@ assert(captured[0]?.from === "jared@apexdraftingservices.com", "from is Jared's 
 assert(captured[0]?.subject.includes("addition drawings"), "addition subject used");
 assert(captured[0]?.text.includes("Hi Dana,"), "addition body filled");
 assert(captured[0]?.text.includes("share a roof"), "addition body includes attachment/roof questions");
+assert(captured[0]?.text.includes(uploadPageSentence), "sent addition text includes the upload page sentence");
+assert(
+  captured[0]?.html.includes(
+    '<a href="https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa">https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa</a>'
+  ),
+  "sent addition HTML includes a clickable upload page link"
+);
 
 const failed = await sendIntakeEmail({
   lead: sold as LeadPublic,

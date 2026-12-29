@@ -568,6 +568,7 @@ export function registerRevamp(app: Hono): void {
           website: "New Leads by Website",
           thumbtack: "New Leads by Thumbtack",
           website_no_answer: "Website Didn't Answer",
+          bid_sent: "Bid Sent",
           sold: "Sold",
           lost: "Lost",
           bad_phone: "Bad Phone Number",

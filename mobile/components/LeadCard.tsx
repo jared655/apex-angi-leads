@@ -20,6 +20,7 @@ export function LeadCard({ lead, onPress, extra, limited }: { lead: Lead; onPres
         {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
         {lead.stage === "claimed" && lead.needsFollowUp ? <Badge label="Follow up" tone="warn" /> : null}
         {lead.stage === "claimed" && !lead.needsFollowUp ? <Badge label="Active" tone="info" /> : null}
+        {lead.stage === "bid_sent" ? <Badge label="Bid Sent" tone="info" /> : null}
         {lead.stage === "sold" ? <Badge label="Sold" tone="success" /> : null}
         {lead.stage === "lost" ? <Badge label="Lost" tone="danger" /> : null}
         {extra ? <Text style={styles.extra}>{extra}</Text> : null}

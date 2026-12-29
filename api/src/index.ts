@@ -44,6 +44,7 @@ import {
   inboxCounts,
   insertNormalizedLead,
   listArchive,
+  listBidSent,
   listMine,
   listNoAnswer,
   listUnclaimed,
@@ -51,6 +52,7 @@ import {
   listWebsite,
   markLeadPhoneBad,
   restoreBadPhone,
+  markBidSent,
   markLost,
   markNoAnswer,
   addLeadEvent,
@@ -345,6 +347,11 @@ app.get("/leads/no-answer", (c) => {
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   return c.json({ leads: listNoAnswer(user.id) });
 });
+app.get("/leads/bid-sent", (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  return c.json({ leads: listBidSent(user.id) });
+});
 app.get("/leads/bad-phones", (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
@@ -478,6 +485,15 @@ app.post("/leads/:id/no-answer", async (c) => {
   const user = currentUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const body = await c.req.json().catch(() => ({}));
+  const existing = getLead(c.req.param("id"));
+  if (existing?.stage === "bid_sent") {
+    if (existing.claimed_by !== user.id) return c.json({ error: "This lead is not in your pipeline" }, 403);
+    addLeadEvent(existing.id, "no_answer", user.id, body.note?.trim() || "Didn't answer");
+    return c.json({
+      lead: toPublicLead(getLead(existing.id)!, user.id),
+      sms: { status: "skipped", detail: "Bid Sent stays in Bid Sent. No text is sent." },
+    });
+  }
   const result = await markNoAnswer(c.req.param("id"), user.id, body.note);
   if ("error" in result) return c.json({ error: result.error }, result.status);
   // sms is optional for clients; { lead } remains for backward compatibility.
@@ -587,6 +603,15 @@ app.post("/leads/:id/lost", async (c) => {
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const body = await c.req.json().catch(() => ({}));
   const result = markLost(c.req.param("id"), user.id, body.note);
+  if ("error" in result) return c.json({ error: result.error }, result.status);
+  return c.json({ lead: result });
+});
+
+app.post("/leads/:id/bid-sent", async (c) => {
+  const user = currentUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const result = markBidSent(c.req.param("id"), user.id, body.note);
   if ("error" in result) return c.json({ error: result.error }, result.status);
   return c.json({ lead: result });
 });

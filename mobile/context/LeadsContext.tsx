@@ -10,6 +10,7 @@ type LeadsState = {
   uploaded: Lead[];
   mine: Lead[];
   noAnswer: Lead[];
+  bidSent: Lead[];
   archive: Lead[];
   callsTodayIds: string[];
   followUpNoAnswers: Record<string, number>;
@@ -38,6 +39,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   const [uploaded, setUploaded] = useState<Lead[]>([]);
   const [mine, setMine] = useState<Lead[]>([]);
   const [noAnswer, setNoAnswer] = useState<Lead[]>([]);
+  const [bidSent, setBidSent] = useState<Lead[]>([]);
   const [archive, setArchive] = useState<Lead[]>([]);
   const [callsTodayIds, setCallsTodayIds] = useState<string[]>([]);
   const [followUpNoAnswers, setFollowUpNoAnswers] = useState<Record<string, number>>({});
@@ -53,10 +55,11 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     if (!user) return;
     setRefreshing(true);
     try {
-      const [inbox, pipeline, missed, done, dialer, state] = await Promise.all([
+      const [inbox, pipeline, missed, bids, done, dialer, state] = await Promise.all([
         api<{ leads: Lead[] }>("/leads/unclaimed"),
         api<{ leads: Lead[] }>("/leads/mine"),
         api<{ leads: Lead[] }>("/leads/no-answer"),
+        api<{ leads: Lead[] }>("/leads/bid-sent"),
         api<{ leads: Lead[] }>("/leads/archive"),
         api<{ callsToday?: { members?: Record<string, { leadId: string }> }; followupNoAnswers?: Record<string, { count: number }> }>("/dialer/state"),
         api<{ revision: number }>("/leads/sync-state"),
@@ -72,6 +75,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       setUploaded(uploadedLeads);
       setMine(pipeline.leads);
       setNoAnswer(missed.leads);
+      setBidSent(bids.leads);
       setArchive(done.leads);
       setCallsTodayIds(Object.keys(dialer.callsToday?.members || {}));
       const counts: Record<string, number> = {};
@@ -95,6 +99,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       setUploaded([]);
       setMine([]);
       setNoAnswer([]);
+      setBidSent([]);
       setArchive([]);
       setCallsTodayIds([]);
       setFollowUpNoAnswers({});
@@ -170,6 +175,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
     setUploaded((list) => (lead.stage === "unclaimed" && isUploadedLead(lead) ? upsert(swap(list), lead) : list.filter((item) => item.id !== lead.id)));
     setMine((list) => (lead.stage === "claimed" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
     setNoAnswer((list) => (lead.stage === "no_answer" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
+    setBidSent((list) => (lead.stage === "bid_sent" && lead.claimedBy === user?.id ? upsert(list.filter((item) => item.id !== lead.id), lead) : list.filter((item) => item.id !== lead.id)));
     setArchive((list) =>
       lead.stage === "sold" || lead.stage === "lost"
         ? upsert(list.filter((item) => item.id !== lead.id), lead)
@@ -258,8 +264,8 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
   }, [replaceLead]);
 
   const getLead = useCallback(
-    (id: string) => [...unclaimed, ...uploaded, ...mine, ...noAnswer, ...archive].find((lead) => lead.id === id),
-    [unclaimed, uploaded, mine, noAnswer, archive]
+    (id: string) => [...unclaimed, ...uploaded, ...mine, ...noAnswer, ...bidSent, ...archive].find((lead) => lead.id === id),
+    [unclaimed, uploaded, mine, noAnswer, bidSent, archive]
   );
 
   const loadLead = useCallback(async (id: string) => {
@@ -274,6 +280,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       uploaded,
       mine,
       noAnswer,
+      bidSent,
       archive,
       callsTodayIds,
       followUpNoAnswers,
@@ -293,7 +300,7 @@ export function LeadsProvider({ children }: { children: ReactNode }) {
       getLead,
       loadLead,
     }),
-    [unclaimed, uploaded, mine, noAnswer, archive, callsTodayIds, followUpNoAnswers, loading, refreshing, error, banner, refresh, claim, claimUploaded, followUp, callOutcome, sold, lost, addNote, getLead, loadLead]
+    [unclaimed, uploaded, mine, noAnswer, bidSent, archive, callsTodayIds, followUpNoAnswers, loading, refreshing, error, banner, refresh, claim, claimUploaded, followUp, callOutcome, sold, lost, addNote, getLead, loadLead]
   );
 
   return <LeadsContext.Provider value={value}>{children}</LeadsContext.Provider>;

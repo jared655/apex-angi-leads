@@ -251,9 +251,17 @@ try {
   sent.length = 0;
   const fifth = await applyCallOutcome(patLead.id, "user_pat", { action: "didnt_answer" });
   if ("error" in fifth) fail("fifth", fifth);
-  eq(fifth.autoLost, true, "5th miss is Lost");
-  eq(fifth.lead.stage, "lost", "lost stage");
-  eq(sent.length, 0, "5th miss sends no text");
+  eq(fifth.autoLost, undefined, "5th miss is no longer Lost");
+  eq(fifth.lead.stage, "no_answer", "still didn't answer after 5");
+  eq(fifth.attemptLimit, 10, "attempt limit is 10");
+
+  setAttemptCount("user_pat", patLead.id, 9);
+  sent.length = 0;
+  const tenth = await applyCallOutcome(patLead.id, "user_pat", { action: "didnt_answer" });
+  if ("error" in tenth) fail("tenth", tenth);
+  eq(tenth.autoLost, true, "10th miss is Lost");
+  eq(tenth.lead.stage, "lost", "lost stage");
+  eq(sent.length, 0, "10th miss sends no text");
 
   const fuLead = lead("Follow Person", "8015550142");
   assert(claimLead(fuLead.id, "user_pat").ok, "claim fu");

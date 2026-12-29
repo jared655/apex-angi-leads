@@ -157,10 +157,11 @@ export function adminOverview() {
         `SELECT
            SUM(CASE WHEN stage != 'unclaimed' THEN 1 ELSE 0 END) AS claimed,
            SUM(CASE WHEN stage = 'sold' THEN 1 ELSE 0 END) AS sold,
-           SUM(CASE WHEN stage = 'lost' THEN 1 ELSE 0 END) AS lost
+           SUM(CASE WHEN stage = 'lost' THEN 1 ELSE 0 END) AS lost,
+           SUM(CASE WHEN stage = 'bid_sent' THEN 1 ELSE 0 END) AS bid_sent
          FROM leads WHERE claimed_by = ?`
       )
-      .get(user.id) as { claimed: number | null; sold: number | null; lost: number | null };
+      .get(user.id) as { claimed: number | null; sold: number | null; lost: number | null; bid_sent: number | null };
     const calls = db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM dialer_attempts WHERE user_id = ?").get(user.id) as { n: number };
     const noAnswers = db
       .prepare("SELECT COUNT(*) AS n FROM lead_events WHERE user_id = ? AND type = 'no_answer'")
@@ -173,6 +174,7 @@ export function adminOverview() {
         noAnswers: noAnswers.n || 0,
         sold: counts.sold || 0,
         lost: counts.lost || 0,
+        bidSent: counts.bid_sent || 0,
       },
     };
   });

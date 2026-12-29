@@ -550,9 +550,11 @@ input:focus { border-color: var(--gold); }
 .fu-form .err { margin: 4px 0 8px; }
 
 .btn-status-sold { background: var(--green); color: #04210e; }
+.btn-status-bid { background: #2f6fed; color: white; }
 .btn-status-lost { background: #7a2428; color: white; }
 .hard-confirm { margin-top: 4px; }
 .hard-confirm .btn-status-sold, .hard-confirm #btn-hard-confirm.sold { background: var(--green); color: #04210e; }
+.hard-confirm .btn-status-bid, .hard-confirm #btn-hard-confirm.bid_sent { background: #2f6fed; color: white; }
 .hard-confirm #btn-hard-confirm.lost { background: #7a2428; color: white; }
 #lead-actions .btn-green { background: var(--green); color: #04210e; }
 #lead-actions .btn-red { background: #7a2428; color: white; }
@@ -742,6 +744,7 @@ input:focus { border-color: var(--gold); }
 .si-badge.b-no_answer { background: #c43c3c; color: #fff; }
 .si-badge.b-active { background: var(--blue); color: #fff; }
 .si-badge.b-sold { background: var(--green); color: #04210e; }
+.si-badge.b-bid_sent { background: #2f6fed; color: #fff; }
 .si-badge.b-lost { background: #7a2428; color: #fff; }
 
 /* ---- open-any-lead card (no call) ---- */

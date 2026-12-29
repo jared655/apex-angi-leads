@@ -105,7 +105,7 @@
               <button class="btn btn-status-sold" type="button" id="btn-status-sold">Sold</button>
               <button class="btn btn-status-lost" type="button" id="btn-status-lost">Lost Job</button>
             </div>
-            <p class="status-pick-hint">On Follow Up leads, <strong>No answer</strong> keeps them in Follow Up, counts the miss, and sets the callback for the next business day. Nothing is texted now. Didn't Answer uses the same Apex app action as your phone — it also may send the usual follow-up text and counts toward the 5-attempt Lost Job rule. Follow Up lets you pick a date; the phone app will text them at 9:00 AM Mountain Time on that day. Sold and Lost Job also update the Apex app — you'll be asked to confirm, and neither sends a text.</p>
+            <p class="status-pick-hint">On Follow Up leads, <strong>No answer</strong> keeps them in Follow Up, counts the miss, and sets the callback for the next business day. Nothing is texted now. Didn't Answer uses the same Apex app action as your phone — it also may send the usual follow-up text and counts toward the 10-attempt Lost Job rule. Follow Up lets you pick a date; the phone app will text them at 9:00 AM Mountain Time on that day. Sold and Lost Job also update the Apex app — you'll be asked to confirm, and neither sends a text.</p>
             <button class="btn btn-link" type="button" id="btn-status-skip">Skip — leave status unchanged</button>
           </div>
           <div class="fu-form hidden" id="fu-form">
@@ -221,7 +221,7 @@
           <button class="btn btn-status-sold" type="button" id="lv-sold">Sold</button>
           <button class="btn btn-status-lost" type="button" id="lv-lost">Lost Job</button>
         </div>
-        <p class="move-to-hint" id="lv-hint">Opening this card does not place a call. Changes update the Apex app only after you confirm, and never count as a 5-strike no-answer attempt or move the dial queue. <strong>No answer</strong> on a Follow Up lead keeps them in Follow Up, adds one to that lead's No answer counter, and sets the callback for the next business day. Nothing is texted now.</p>
+        <p class="move-to-hint" id="lv-hint">Opening this card does not place a call. Changes update the Apex app only after you confirm, and never count as a 10-strike no-answer attempt or move the dial queue. <strong>No answer</strong> on a Follow Up lead keeps them in Follow Up, adds one to that lead's No answer counter, and sets the callback for the next business day. Nothing is texted now.</p>
       </div>
       <div class="lv-confirm hidden" id="lv-confirm">
         <div class="fu-form hidden" id="lv-fu-form">

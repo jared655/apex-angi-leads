@@ -7,11 +7,14 @@ import {
   removeCallsTodayMember,
 } from "./dialerState.ts";
 import {
+  addLeadEvent,
   followUpLead,
   getLead,
   isFirstOutreach,
   isIsoDate,
+  leadHasBidSent,
   markActive,
+  markBidSent,
   markLost,
   markNoAnswer,
   markSold,
@@ -22,9 +25,15 @@ import type { LeadPublic, LeadRow } from "./types.ts";
 
 const MISS = new Set(["didnt_answer", "no_answer", "no-answer", "voicemail"]);
 
-function lostAfter(): number {
-  const n = Number(process.env.NO_ANSWER_LOST_AFTER || 5);
-  return Number.isFinite(n) && n > 0 ? n : 5;
+export const NO_ANSWER_LOST_AFTER_DEFAULT = 10;
+
+export function lostAfter(): number {
+  const n = Number(process.env.NO_ANSWER_LOST_AFTER || NO_ANSWER_LOST_AFTER_DEFAULT);
+  return Number.isFinite(n) && n > 0 ? n : NO_ANSWER_LOST_AFTER_DEFAULT;
+}
+
+function skipAutoLost(lead: LeadRow): boolean {
+  return lead.stage === "bid_sent" || leadHasBidSent(lead.id);
 }
 
 function inCallsToday(userId: string, leadId: string): boolean {
@@ -43,6 +52,7 @@ export type OutcomeBody = {
   action?: string;
   note?: string;
   date?: string | null;
+  manual?: boolean;
 };
 
 export type OutcomeResult =
@@ -97,6 +107,13 @@ export async function applyCallOutcome(leadId: string, userId: string, body: Out
     return { lead: result, sms: skipped("Lost does not send a text"), action: "lost" };
   }
 
+  if (action === "bid_sent" || action === "bidsent" || action === "bid-sent") {
+    const result = markBidSent(leadId, userId, note || "Bid sent");
+    if ("error" in result) return result;
+    removeCallsTodayMember(userId, leadId);
+    return { lead: result, sms: skipped("Bid Sent does not send a text"), action: "bid_sent" };
+  }
+
   if (action === "active" || action === "claimed" || action === "back_to_active") {
     if (lead.stage === "no_answer" || lead.stage === "sold" || lead.stage === "lost") {
       const bridged = followUpLead(leadId, userId, note || "Move to active", "2099-01-01");
@@ -115,6 +132,20 @@ export async function applyCallOutcome(leadId: string, userId: string, body: Out
   const explicitFollowUpMiss = action === "follow_up_no_answer" || action === "followup_no_answer";
   const miss = MISS.has(action) || explicitFollowUpMiss;
   if (!miss) return { error: "Unknown action", status: 400 };
+
+  // A miss on a Bid Sent lead stays in Bid Sent unless the rep explicitly moves it.
+  // Bid Sent leads are never auto-moved to Lost by the no-answer attempt rule.
+  if (lead.stage === "bid_sent" && MISS.has(action) && !body.manual) {
+    const after = incrementAttempt(userId, leadId);
+    addLeadEvent(leadId, "no_answer", userId, note || (action === "voicemail" ? "Voicemail" : "Didn't answer"));
+    return {
+      lead: toPublicLead(getLead(leadId)!, userId),
+      sms: skipped("Bid Sent stays in Bid Sent. No text is sent."),
+      action: "didnt_answer",
+      attempts: after.count,
+      attemptLimit: lostAfter(),
+    };
+  }
 
   if (explicitFollowUpMiss || (MISS.has(action) && isFollowUpContext(lead, userId))) {
     if (!isFollowUpContext(lead, userId)) {
@@ -140,12 +171,12 @@ export async function applyCallOutcome(leadId: string, userId: string, body: Out
 
   if (lead.stage === "no_answer") {
     const after = incrementAttempt(userId, leadId);
-    if (before < limit && after.count >= limit) {
+    if (before < limit && after.count >= limit && !skipAutoLost(lead)) {
       const lost = markLost(leadId, userId, `Automatically moved to Lost after ${after.count} no-answer attempts`);
       if ("error" in lost) return lost;
       return {
         lead: lost,
-        sms: skipped("5th Didn't Answer miss moves to Lost. No text is sent."),
+        sms: skipped(`${limit}th Didn't Answer miss moves to Lost. No text is sent.`),
         action: "lost",
         attempts: after.count,
         attemptLimit: limit,
@@ -165,7 +196,7 @@ export async function applyCallOutcome(leadId: string, userId: string, body: Out
   const sent = await markNoAnswer(leadId, userId, note || (action === "voicemail" ? "Voicemail" : "Didn't answer"));
   if ("error" in sent) return sent;
   const after = incrementAttempt(userId, leadId);
-  if (before < limit && after.count >= limit) {
+  if (before < limit && after.count >= limit && !skipAutoLost(getLead(leadId)!)) {
     const lost = markLost(leadId, userId, `Automatically moved to Lost after ${after.count} no-answer attempts`);
     if (!("error" in lost)) {
       return {

@@ -1,4 +1,4 @@
-export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost" | "bad_phone";
+export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "bid_sent" | "sold" | "lost" | "bad_phone";
 
 export type InterviewItem = { question: string; answer: string };
 

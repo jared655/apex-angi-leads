@@ -1,4 +1,4 @@
-export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "sold" | "lost" | "bad_phone";
+export type LeadStage = "unclaimed" | "claimed" | "no_answer" | "bid_sent" | "sold" | "lost" | "bad_phone";
 
 /** Which new-leads inbox an unclaimed lead belongs to. Claimed leads keep the value for where they came from. */
 export type LeadInbox = "angi" | "upload" | "website" | "thumbtack";

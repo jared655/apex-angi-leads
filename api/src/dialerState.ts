@@ -1,7 +1,7 @@
 /** Shared Apex Dialer state stored in the lead-desk API (per user). */
 
 import { randomUUID } from "node:crypto";
-import { db, nowIso, getSetting, setSetting } from "./db.ts";
+import { db, nowIso, getSetting, setSetting, touchLeadUpdatedAt } from "./db.ts";
 
 const MT = "America/Denver";
 
@@ -149,6 +149,7 @@ export function setAttemptCount(userId: string, leadId: string, count: number): 
     `INSERT INTO dialer_attempts (user_id, lead_id, count, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(user_id, lead_id) DO UPDATE SET count = excluded.count, updated_at = excluded.updated_at`
   ).run(userId, leadId, c, now);
+  touchLeadUpdatedAt(leadId);
   return { leadId, count: c, updatedAt: now };
 }
 
@@ -364,6 +365,7 @@ export function upsertOutcome(
       details_json: string | null;
       session_id: string | null;
     };
+  if (row.lead_id) touchLeadUpdatedAt(row.lead_id);
   return {
     id: row.id,
     ts: row.ts,

@@ -93,6 +93,7 @@ import { runIcTextJob } from "./automation/icText.ts";
 import { notionRowsStatus, processNotionRowsQueue } from "./automation/angiRows.ts";
 import { handleQuoWebhook } from "./automation/smsGuard.ts";
 import { metaLeadsStatus, registerMetaLeadRoutes } from "./metaLeads.ts";
+import { registerLeadExport, rejectExportKeyElsewhere } from "./leadsExport.ts";
 
 seedUsers();
 seedDemoAccount();
@@ -132,6 +133,8 @@ app.use(
     allowMethods: ["GET", "POST", "PATCH", "PUT", "OPTIONS"],
   })
 );
+
+app.use("*", rejectExportKeyElsewhere);
 
 type AuthUser = { id: string; email: string; displayName: string };
 
@@ -672,6 +675,7 @@ app.post("/import/csv", async (c) => {
   }
 });
 
+registerLeadExport(app);
 registerMetaLeadRoutes(app);
 
 app.post("/webhooks/angi", async (c) => {
@@ -970,21 +974,25 @@ server.on("upgrade", (req, socket, head) => {
   proxy.ws(req, socket, head);
 });
 
-server.listen(apiPort, listenHost, () => {
-  console.log(`APEX Drafting API on http://${listenHost}:${apiPort}`);
-  if (proxyEnabled) {
-    console.log(`Web preview (proxied Expo) http://127.0.0.1:${apiPort}`);
-  }
-  try {
-    assertProductionJwtSecret();
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : err);
-    process.exit(1);
-  }
-  startAngiPoller();
-  startFollowUpScheduler();
-  startCallsTodayScheduler();
-  startSalesRepSync();
-  startAutomationJobs();
-  startThumbtackReplySweep();
-});
+export { app };
+
+if (process.env.APEX_SKIP_LISTEN !== "1") {
+  server.listen(apiPort, listenHost, () => {
+    console.log(`APEX Drafting API on http://${listenHost}:${apiPort}`);
+    if (proxyEnabled) {
+      console.log(`Web preview (proxied Expo) http://127.0.0.1:${apiPort}`);
+    }
+    try {
+      assertProductionJwtSecret();
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    startAngiPoller();
+    startFollowUpScheduler();
+    startCallsTodayScheduler();
+    startSalesRepSync();
+    startAutomationJobs();
+    startThumbtackReplySweep();
+  });
+}

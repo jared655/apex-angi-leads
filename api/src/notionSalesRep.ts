@@ -411,16 +411,16 @@ export async function processSalesRepQueue(fetchImpl: Fetch = fetch, cfg: SalesR
             ts,
             item.lead_id
           );
-          console.log(`[notion sales rep] ${outcome.kind} lead=${item.lead_id} (${item.customer_name}) by=${item.user_id} pages=${outcome.pageIds.join(",")}`);
+          console.log(`[notion sales rep] ${outcome.kind} lead=${item.lead_id} by=${item.user_id} pages=${outcome.pageIds.join(",")}`);
         } else if (outcome.kind === "ambiguous") {
           db.prepare(`UPDATE notion_sales_rep_queue SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? WHERE lead_id = ?`).run(attempts, `ambiguous:${outcome.count}`, ts, item.lead_id);
-          console.warn(`[notion sales rep] ambiguous name match (${outcome.count} rows), skipped lead=${item.lead_id} (${item.customer_name}) by=${item.user_id}`);
+          console.warn(`[notion sales rep] ambiguous lead=${item.lead_id} reason=ambiguous:${outcome.count} by=${item.user_id}`);
         } else if (outcome.kind === "no_mapping" || outcome.kind === "no_phone") {
           db.prepare(`UPDATE notion_sales_rep_queue SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? WHERE lead_id = ?`).run(attempts, outcome.kind, ts, item.lead_id);
-          console.warn(`[notion sales rep] ${outcome.kind} lead=${item.lead_id} (${item.customer_name}) by=${item.user_id}`);
+          console.warn(`[notion sales rep] ${outcome.kind} lead=${item.lead_id} reason=${outcome.kind} by=${item.user_id}`);
         } else {
           reschedule(item.lead_id, attempts, "no_match", ts);
-          console.warn(`[notion sales rep] no pipeline row yet lead=${item.lead_id} (${item.customer_name}) attempt=${attempts}`);
+          console.warn(`[notion sales rep] no_match lead=${item.lead_id} reason=no_match attempt=${attempts}`);
         }
       } catch (err) {
         reschedule(item.lead_id, attempts, errMsg(err), ts);

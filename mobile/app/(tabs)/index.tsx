@@ -12,6 +12,7 @@ const BUCKETS = [
   { id: "uploaded", label: "Uploaded Leads" },
   { id: "active", label: "Active" },
   { id: "missed", label: "Didn't Answer" },
+  { id: "bid", label: "Bid Sent" },
   { id: "follow", label: "Follow Up" },
   { id: "today", label: "Calls for Today" },
   { id: "sold", label: "Sold" },
@@ -22,7 +23,7 @@ type BucketId = (typeof BUCKETS)[number]["id"];
 
 export default function DeskScreen() {
   const router = useRouter();
-  const { unclaimed, uploaded, mine, noAnswer, archive, callsTodayIds, loading, refreshing, error, refresh, banner, clearBanner, claimUploaded } = useLeads();
+  const { unclaimed, uploaded, mine, noAnswer, bidSent, archive, callsTodayIds, loading, refreshing, error, refresh, banner, clearBanner, claimUploaded } = useLeads();
   const [bucket, setBucket] = useState<BucketId>("new");
   const [taking, setTaking] = useState(false);
   const [took, setTook] = useState<string | null>(null);
@@ -38,12 +39,13 @@ export default function DeskScreen() {
       uploaded,
       active,
       missed: noAnswer,
+      bid: bidSent,
       follow,
       today: calls,
       sold: archive.filter((lead) => lead.stage === "sold"),
       lost: archive.filter((lead) => lead.stage === "lost"),
     } satisfies Record<BucketId, Lead[]>;
-  }, [unclaimed, uploaded, mine, noAnswer, archive, callsTodayIds]);
+  }, [unclaimed, uploaded, mine, noAnswer, bidSent, archive, callsTodayIds]);
 
   const rows = groups[bucket].filter((lead) => {
     const q = query.trim().toLowerCase();

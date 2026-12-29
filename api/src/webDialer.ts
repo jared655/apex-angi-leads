@@ -1,5 +1,6 @@
 import { findUserById } from "./auth.ts";
-import { getCallsToday } from "./dialerState.ts";
+import { getAttempts, getCallsToday } from "./dialerState.ts";
+import { lostAfter } from "./outcomes.ts";
 import { isActiveAdmin, leadAccess } from "./access.ts";
 import {
   claimLead,
@@ -9,6 +10,7 @@ import {
   isThumbtackLead,
   isWebsiteLead,
   listArchive,
+  listBidSent,
   listMine,
   listNoAnswer,
   listUnclaimed,
@@ -54,6 +56,8 @@ export type DialerLead = {
   inbox?: string;
   /** Where the lead came from, shown as a label on every lead: Angi, Website or Uploaded. */
   source?: string;
+  noAnswerAttempts?: number;
+  noAnswerLimit?: number;
   recentMessages?: Array<{ direction?: string; text?: string; at?: string; kind?: string }>;
 };
 
@@ -117,6 +121,7 @@ const BUCKET_LABEL: Record<string, string> = {
   website_no_answer: "Website Didn't Answer",
   sold: "Sold",
   lost: "Lost",
+  bid_sent: "Bid Sent",
   bad_phone: "Bad Phone Number",
 };
 
@@ -129,7 +134,7 @@ function sourceLabel(inbox: string | undefined, source?: string | null): string 
   return SOURCE_LABEL[inbox || "angi"] || "Angi";
 }
 
-function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLead {
+function mapLead(lead: LeadPublic, listName: string, limited: boolean, attempts?: Record<string, { count: number }>, attemptLimit?: number): DialerLead {
   if (limited) {
     return {
       id: lead.id,
@@ -166,17 +171,22 @@ function mapLead(lead: LeadPublic, listName: string, limited: boolean): DialerLe
     doNotContact: false,
     inbox: lead.inbox,
     source: sourceLabel(lead.inbox, lead.source),
+    noAnswerAttempts: attempts?.[lead.id]?.count ?? 0,
+    noAnswerLimit: attemptLimit ?? lostAfter(),
     ...(normalizePhone(phone) ? {} : { noPhone: true, skipReason: "no_phone" }),
   };
 }
 
 export function dialerLists(userId: string) {
   const calls = new Set(Object.keys(getCallsToday(userId).members || {}));
+  const attempts = getAttempts(userId);
+  const attemptLimit = lostAfter();
   const mine = listMine(userId);
   const noAnswerAll = listNoAnswer(userId);
-  const follow = mine.filter((lead) => lead.needsFollowUp && !calls.has(lead.id)).map((lead) => mapLead(lead, "follow_ups", false));
-  const today = mine.filter((lead) => calls.has(lead.id)).map((lead) => mapLead(lead, "calls_today", false));
-  const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false));
+  const bidSentAll = listBidSent(userId);
+  const follow = mine.filter((lead) => lead.needsFollowUp && !calls.has(lead.id)).map((lead) => mapLead(lead, "follow_ups", false, attempts, attemptLimit));
+  const today = mine.filter((lead) => calls.has(lead.id)).map((lead) => mapLead(lead, "calls_today", false, attempts, attemptLimit));
+  const active = mine.filter((lead) => !lead.needsFollowUp).map((lead) => mapLead(lead, "active", false, attempts, attemptLimit));
   const rawUnclaimed = listUnclaimed(userId);
   const rawUploaded = listUploaded(userId);
   const rawWebsite = listWebsite(userId);
@@ -203,11 +213,12 @@ export function dialerLists(userId: string) {
     thumbtack,
     calls_today: today,
     /* One Didn't Answer list: Angi, Website and Uploaded together (most recently touched first), each labeled with its source. */
-    no_answer: noAnswerAll.map((lead) => mapLead(lead, "no_answer", false)),
+    no_answer: noAnswerAll.map((lead) => mapLead(lead, "no_answer", false, attempts, attemptLimit)),
+    bid_sent: bidSentAll.map((lead) => mapLead(lead, "bid_sent", false, attempts, attemptLimit)),
     follow_ups: follow,
     active,
-    sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false)),
-    lost: listArchive(userId, "lost").map((lead) => mapLead(lead, "lost", false)),
+    sold: listArchive(userId, "sold").map((lead) => mapLead(lead, "sold", false, attempts, attemptLimit)),
+    lost: listArchive(userId, "lost").map((lead) => mapLead(lead, "lost", false, attempts, attemptLimit)),
     bad_phone: badPhoneList(userId),
   };
 }
@@ -353,12 +364,22 @@ export async function webDialerLead(userId: string, leadId: string) {
   const listName =
     row.stage === "bad_phone"
       ? "bad_phone"
-      : row.stage === "unclaimed"
-        ? isUploadedLead(row) ? "uploaded" : isWebsiteLead(row) ? "website" : isThumbtackLead(row) ? "thumbtack" : "unclaimed"
-        : "active";
-  const lead = mapLead(pub, listName, limited || row.stage === "unclaimed");
+      : row.stage === "bid_sent"
+        ? "bid_sent"
+        : row.stage === "no_answer"
+          ? "no_answer"
+          : row.stage === "sold"
+            ? "sold"
+            : row.stage === "lost"
+              ? "lost"
+              : row.stage === "unclaimed"
+                ? isUploadedLead(row) ? "uploaded" : isWebsiteLead(row) ? "website" : isThumbtackLead(row) ? "thumbtack" : "unclaimed"
+                : row.needs_follow_up
+                  ? "follow_ups"
+                  : "active";
+  const lead = mapLead(pub, listName, limited || row.stage === "unclaimed", getAttempts(userId), lostAfter());
   const card = limited ? lead : await cardFor(userId, lead);
-  const closed = listName === "bad_phone";
+  const closed = listName === "bad_phone" || listName === "sold" || listName === "lost";
   return {
     lead,
     card,
@@ -439,7 +460,7 @@ export async function webDialerCall(userId: string, leadId: string) {
 
 export async function webDialerStatus(
   userId: string,
-  body: { action?: string; leadId?: string; note?: string; date?: string; inbound?: boolean; nextLeadId?: string }
+  body: { action?: string; leadId?: string; note?: string; date?: string; inbound?: boolean; nextLeadId?: string; manual?: boolean }
 ) {
   const leadId = String(body.leadId || sessionFor(userId).selectedId || "");
   if (!leadId) return { error: "No lead to update", status: 400 as const };
@@ -447,6 +468,7 @@ export async function webDialerStatus(
     action: body.action,
     note: body.note,
     date: body.date,
+    manual: Boolean(body.manual),
   });
   if ("error" in result) return result;
   const session = sessionFor(userId);

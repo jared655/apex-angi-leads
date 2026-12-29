@@ -112,7 +112,7 @@ export default function LeadDetailScreen() {
       const result = await callOutcome(lead.id, { action, note: actionNote || undefined, date });
       setLead(result.lead);
       const sms = result.sms?.status === "sent" ? " Text sent." : result.sms?.status === "skipped" ? " No text sent." : "";
-      setOutcomeNote(`${result.autoLost ? "Moved to Lost after 5 misses." : `Marked ${result.action}.`}${sms}`);
+      setOutcomeNote(`${result.autoLost ? "Moved to Lost after 10 misses." : result.lead.stage === "bid_sent" && (result.action === "didnt_answer" || result.action === "no_answer") ? "Didn't answer. They stay in Bid Sent." : `Marked ${result.action}.`}${sms}`);
       setActionNote("");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Action failed");
@@ -142,6 +142,7 @@ export default function LeadDetailScreen() {
           {lead.stage === "unclaimed" ? <Badge label={uploaded ? "Uploaded Leads" : "New Leads by Angi"} tone="brass" /> : null}
           {lead.stage === "claimed" ? <Badge label={lead.needsFollowUp ? "Follow up" : "Active"} tone={lead.needsFollowUp ? "warn" : "info"} /> : null}
           {lead.stage === "no_answer" ? <Badge label="Didn't answer" tone="warn" /> : null}
+          {lead.stage === "bid_sent" ? <Badge label="Bid Sent" tone="info" /> : null}
           {lead.stage === "sold" ? <Badge label="Sold" tone="success" /> : null}
           {lead.stage === "lost" ? <Badge label="Lost" tone="danger" /> : null}
           {lead.stage === "bad_phone" ? <Badge label="Bad Phone Number" tone="danger" /> : null}
@@ -233,6 +234,9 @@ export default function LeadDetailScreen() {
           <Button label="Follow Up" tone="warn" disabled={busy || !followDate} onPress={() => runOutcome("follow_up", followDate)} style={{ marginTop: 8 }} />
           <View style={[styles.row, { marginTop: 8 }]}>
             <Button label="Active" tone="ghost" disabled={busy} onPress={() => runOutcome("active")} style={{ flex: 1 }} />
+            <Button label="Bid Sent" tone="primary" disabled={busy} onPress={() => runOutcome("bid_sent")} style={{ flex: 1 }} />
+          </View>
+          <View style={[styles.row, { marginTop: 8 }]}>
             <Button label="Sold" tone="success" disabled={busy} onPress={() => runOutcome("sold")} style={{ flex: 1 }} />
             <Button label="Lost" tone="danger" disabled={busy} onPress={() => runOutcome("lost")} style={{ flex: 1 }} />
           </View>

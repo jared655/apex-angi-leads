@@ -581,7 +581,7 @@
       else if (action === "active") msg = "Moved to Active in the dialer and the Apex app. No text was sent.";
       if (state && state.autoLost) {
         const al = state.autoLost;
-        msg = (al.name || "This lead") + " was moved to Lost Job after " + (al.attempts || 5) + " no-answer attempts. No text was sent.";
+        msg = (al.name || "This lead") + " was moved to Lost Job after " + (al.attempts || 10) + " no-answer attempts. No text was sent.";
       }
       toast(msg);
       closeFollowUpForm();
@@ -621,7 +621,7 @@
     const el = $("auto-lost-banner");
     if (!el) return;
     if (!info) { el.classList.add("hidden"); return; }
-    el.textContent = (info.name || "This lead") + " was moved to Lost Job after " + (info.attempts || 5) + " no-answer attempts. No text was sent.";
+    el.textContent = (info.name || "This lead") + " was moved to Lost Job after " + (info.attempts || 10) + " no-answer attempts. No text was sent.";
     el.classList.remove("hidden");
   }
 
@@ -1396,7 +1396,7 @@
     } else if (action === "follow_up_no_answer") {
       const day = nextBusinessDay();
       title.textContent = "No answer — reschedule " + name + "?";
-      sub.textContent = "They stay in Follow Up. This adds one to the No answer counter and sets the callback for " + day + " (next business day). No text is sent now. This does not count toward the 5-attempt Lost Job rule." + none;
+      sub.textContent = "They stay in Follow Up. This adds one to the No answer counter and sets the callback for " + day + " (next business day). No text is sent now. This does not count toward the 10-attempt Lost Job rule." + none;
       btn.textContent = "Confirm — No answer"; btn.className = "btn btn-status-na";
     } else if (action === "voicemail") {
       title.textContent = "Mark " + name + " as Voicemail (Didn't Answer)?";
@@ -2362,7 +2362,7 @@
       const late = l.callsTodayLeftover ? " late" : "";
       badges.push(`<span class="badge fu${late}" title="Follow-up date">FU ${esc(label)}</span>`);
     }
-    const lim = l.noAnswerLimit || 5;
+    const lim = l.noAnswerLimit || 10;
     const att = l.noAnswerAttempts != null ? l.noAnswerAttempts : 0;
     if (att > 0) badges.push(`<span class="attempts${att >= lim - 1 ? " hot" : ""}">${att}/${lim}</span>`);
     const fuList = l.listName === "calls_today" || l.listName === "follow_ups" || l.needsFollowUp;

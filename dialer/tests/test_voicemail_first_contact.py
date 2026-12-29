@@ -162,7 +162,7 @@ def test_ten_new_active_leads_in_one_session_each_move_and_count_once(tmp_path, 
 
 
 def test_fifth_voicemail_on_didnt_answer_lead_still_auto_lost(tmp_path, monkeypatch):
-    """Existing 5-miss rule is untouched for Didn't Answer / Active leads."""
+    """Existing 10-miss rule is untouched for Didn't Answer / Active leads."""
     store = {"pipe": _pipe(follow_ups=[], active=[])}
     _wire(monkeypatch, pipe_fn=lambda: store["pipe"])
     d = Dialer(db_path=tmp_path / "five.sqlite")
@@ -170,11 +170,11 @@ def test_fifth_voicemail_on_didnt_answer_lead_still_auto_lost(tmp_path, monkeypa
     live = []
     _install(monkeypatch, store, live)
     d.reset_attempts("L1")
-    for _ in range(4):
+    for _ in range(9):
         d.record_attempt("L1", source="test")
-    assert d.attempt_count("L1") == 4
+    assert d.attempt_count("L1") == 9
     snap = d.apply_status("no_answer", note="Voicemail (Apex Dialer)", lead_id="L1")
-    assert snap["statusResult"]["attempts"] == 5
+    assert snap["statusResult"]["attempts"] == 10
     assert any(c["action"] == "lost" for c in live)
     d.shutdown()
 

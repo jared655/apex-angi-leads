@@ -1,6 +1,6 @@
 """Shared dialer state client for the Apex app (Fly) API.
 
-Reads and writes 5-strike attempts, Follow Up no-answer counts, Calls for Today
+Reads and writes 10-strike attempts, Follow Up no-answer counts, Calls for Today
 membership, today's outcome log, and short in-call locks. Local sqlite remains
 a fallback/backup when the API is unreachable. Nothing here places a call or
 sends a text. Values are never logged.

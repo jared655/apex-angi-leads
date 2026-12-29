@@ -534,7 +534,7 @@ def public_lead(lead: dict, *, skip_reason: str | None = None, list_name: str | 
         "claimedBy": lead.get("claimedBy"),
         "claimedByName": lead.get("claimedByName"),
         "noAnswerAttempts": count_no_answer_attempts(lead),
-        "noAnswerLimit": getattr(config, "NO_ANSWER_LOST_AFTER", 5),
+        "noAnswerLimit": getattr(config, "NO_ANSWER_LOST_AFTER", 10),
     }
 
 

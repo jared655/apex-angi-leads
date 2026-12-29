@@ -69,7 +69,7 @@
   let knownNewIds = new Set();
   let statusBusy = false;
   let hardAction = null;
-  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", sold: "Sold", lost: "Lost" };
+  const LIST_TITLES = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Ups", active: "Active", bid_sent: "Bid Sent", sold: "Sold", lost: "Lost" };
 
   function toast(msg, ms = 3200) {
     toastEl.textContent = msg;
@@ -389,6 +389,8 @@
   if (btnFuNa) btnFuNa.addEventListener("click", () => { statusManual = false; setLeadStatus("follow_up_no_answer"); });
   $("btn-status-fu").addEventListener("click", () => { statusManual = false; openFollowUpForm(); });
   $("btn-status-sold").addEventListener("click", () => { statusManual = false; openHardConfirm("sold"); });
+  const btnBid = $("btn-status-bid");
+  if (btnBid) btnBid.addEventListener("click", () => { statusManual = false; openHardConfirm("bid_sent"); });
   $("btn-status-lost").addEventListener("click", () => { statusManual = false; openHardConfirm("lost"); });
   $("btn-hard-cancel").addEventListener("click", () => closeHardConfirm());
   $("btn-hard-confirm").addEventListener("click", () => {
@@ -540,7 +542,7 @@
     // Sold, or Follow Up on the current lead does too — previously those were
     // treated as manual and left the dialer running but idle (no next call).
     const continueAutoDial = !isInbound && !midOther && !!(state && state.running) && (
-      !isManual || action === "lost" || action === "sold" || action === "follow_up" || action === "follow_up_no_answer"
+      !isManual || action === "lost" || action === "sold" || action === "bid_sent" || action === "follow_up" || action === "follow_up_no_answer"
     );
     const launched = continueAutoDial ? launchNextCallFromGesture() : null;
     try {
@@ -566,7 +568,10 @@
       if (effAction === "no_answer") {
         const sms = (state && state.statusResult && state.statusResult.sms) || null;
         const smsNote = !sms ? "" : sms.status === "sent" ? " Text sent." : sms.status === "failed" ? " The text failed to send." : " No text was sent.";
-        msg = (isManual ? "Moved to Didn't Answer in the Apex app." : "Moved to Didn't Answer — same as on the phone app.") + smsNote;
+        const stayedBid = state && state.statusResult && state.statusResult.lead && state.statusResult.lead.stage === "bid_sent";
+        msg = stayedBid
+          ? "Didn't answer. They stay in Bid Sent. No text was sent."
+          : (isManual ? "Moved to Didn't Answer in the Apex app." : "Moved to Didn't Answer — same as on the phone app.") + smsNote;
       }
       else if (effAction === "follow_up_no_answer") {
         const res = (state && state.statusResult) || {};
@@ -577,11 +582,12 @@
         msg = "Moved to Follow Ups — same as on the phone app.";
         if (extra && extra.date) msg = "Moved to Follow Ups. A text is scheduled for " + extra.date + " at 9:00 AM Mountain Time.";
       } else if (action === "sold") msg = "Marked Sold in the dialer and the Apex app. No text was sent.";
+      else if (action === "bid_sent") msg = "Marked Bid Sent in the dialer and the Apex app. No text was sent.";
       else if (action === "lost") msg = "Marked Lost Job in the dialer and the Apex app. No text was sent.";
       else if (action === "active") msg = "Moved to Active in the dialer and the Apex app. No text was sent.";
       if (state && state.autoLost) {
         const al = state.autoLost;
-        msg = (al.name || "This lead") + " was moved to Lost Job after " + (al.attempts || 5) + " no-answer attempts. No text was sent.";
+        msg = (al.name || "This lead") + " was moved to Lost Job after " + (al.attempts || 10) + " no-answer attempts. No text was sent.";
       }
       toast(msg);
       closeFollowUpForm();
@@ -621,7 +627,7 @@
     const el = $("auto-lost-banner");
     if (!el) return;
     if (!info) { el.classList.add("hidden"); return; }
-    el.textContent = (info.name || "This lead") + " was moved to Lost Job after " + (info.attempts || 5) + " no-answer attempts. No text was sent.";
+    el.textContent = (info.name || "This lead") + " was moved to Lost Job after " + (info.attempts || 10) + " no-answer attempts. No text was sent.";
     el.classList.remove("hidden");
   }
 
@@ -751,6 +757,10 @@
       if (title) title.textContent = "Mark " + name + " as Sold?";
       if (sub) sub.textContent = "This also updates the Apex phone app and is hard to undo. No text will be sent. The intake email will be skipped — you can still send it from the phone app if you want.";
       if (btn) { btn.textContent = "Confirm Sold"; btn.className = "btn btn-status-sold"; }
+    } else if (action === "bid_sent") {
+      if (title) title.textContent = "Mark " + name + " as Bid Sent?";
+      if (sub) sub.textContent = "This moves them to Bid Sent in the Apex app. No text will be sent. Bid Sent leads are not auto-moved to Lost Job by the no-answer rule.";
+      if (btn) { btn.textContent = "Confirm Bid Sent"; btn.className = "btn btn-status-bid"; }
     } else if (action === "lost") {
       if (title) title.textContent = "Mark " + name + " as Lost Job?";
       if (sub) sub.textContent = "This also updates the Apex phone app and is hard to undo. No text will be sent.";
@@ -860,6 +870,7 @@
       lists.no_answer || [],
       lists.follow_ups || [],
       lists.active || [],
+      lists.bid_sent || [],
       lists.sold || [],
       lists.lost || [],
       state.queue || []
@@ -1041,6 +1052,7 @@
   function leadBucket(lead) {
     if (!lead) return "";
     if (lead.listName === "no_answer" || lead.stage === "no_answer") return "no_answer";
+    if (lead.listName === "bid_sent" || lead.stage === "bid_sent") return "bid_sent";
     if (lead.listName === "follow_ups" || lead.listName === "calls_today" || lead.needsFollowUp) return "follow_up";
     if (lead.listName === "active" || lead.stage === "claimed") return "active";
     return lead.listName || "";
@@ -1057,7 +1069,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const fromLists = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [], lists.bid_sent || [])
       .find((l) => l && l.id === sel);
     const lead = fromLists || (current && current.id === sel && current.listName !== "unclaimed" && current.stage !== "unclaimed" ? current : null);
     const hide = !lead || lead.listName === "unclaimed" || lead.stage === "unclaimed" || lead.doNotContact && false;
@@ -1079,6 +1091,7 @@
     toggle("move-fu-no-answer", bucket !== "follow_up");
     toggle("move-no-answer", bucket === "no_answer");
     toggle("move-follow-up", bucket === "follow_up");
+    toggle("move-bid-sent", bucket === "bid_sent");
     toggle("move-sold", false);
     toggle("move-lost", false);
   }
@@ -1114,7 +1127,7 @@
     const sel = selectedId();
     const lists = (state && state.lists) || {};
     const lead = []
-      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [])
+      .concat(lists.calls_today || [], lists.no_answer || [], lists.follow_ups || [], lists.active || [], lists.bid_sent || [])
       .find((l) => l && l.id === sel) || (state && state.current);
     if (neverTextLead(lead)) {
       toast(neverTextToast(lead));
@@ -1124,6 +1137,7 @@
     openHardConfirm("no_answer");
   });
   onMove("move-follow-up", () => { prepareManualMove(); openFollowUpForm(); });
+  onMove("move-bid-sent", () => { prepareManualMove(); openHardConfirm("bid_sent"); });
   onMove("move-sold", () => { prepareManualMove(); openHardConfirm("sold"); });
   onMove("move-lost", () => { prepareManualMove(); openHardConfirm("lost"); });
   function inboundLeadId() {
@@ -1141,6 +1155,8 @@
   const inLost = $("inbound-lost");
   if (inNa) inNa.addEventListener("click", () => { prepareInboundStatus(); setLeadStatus("no_answer"); });
   if (inFu) inFu.addEventListener("click", () => { prepareInboundStatus(); openFollowUpForm(); });
+  const inBid = $("inbound-bid");
+  if (inBid) inBid.addEventListener("click", () => { prepareInboundStatus(); openHardConfirm("bid_sent"); });
   if (inSold) inSold.addEventListener("click", () => { prepareInboundStatus(); openHardConfirm("sold"); });
   if (inLost) inLost.addEventListener("click", () => { prepareInboundStatus(); openHardConfirm("lost"); });
 
@@ -1242,7 +1258,7 @@
     if (wrap && !wrap.contains(e.target)) hideSearchResults();
   });
 
-  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", thumbtack: "New Leads by Thumbtack", sold: "Sold", lost: "Lost" };
+  const BUCKET_LABEL = { calls_today: "Calls for Today", no_answer: "Didn't Answer", bad_phone: "Bad Phone Number", follow_ups: "Follow Up", active: "Active", bid_sent: "Bid Sent", unclaimed: "New Leads by Angi", uploaded: "Uploaded Leads", website: "New Leads by Website", thumbtack: "New Leads by Thumbtack", sold: "Sold", lost: "Lost" };
 
   // Click a lead in a list. The lead on the live call keeps its call card;
   // every other lead opens the full client card without calling anyone.
@@ -1308,6 +1324,7 @@
     show("lv-na", b !== "no_answer");
     show("lv-vm", b !== "no_answer");
     show("lv-active", b !== "active");
+    show("lv-bid", b !== "bid_sent");
     viewerShowActions(true);
   }
   function viewerRenderBody() {
@@ -1385,6 +1402,10 @@
       title.textContent = "Mark " + name + " as Sold?";
       sub.textContent = "This also updates the Apex phone app and is hard to undo. No text will be sent. The intake email will be skipped." + none;
       btn.textContent = "Confirm Sold"; btn.className = "btn btn-status-sold";
+    } else if (action === "bid_sent") {
+      title.textContent = "Mark " + name + " as Bid Sent?";
+      sub.textContent = "This moves them to Bid Sent in the Apex app. No text will be sent. Bid Sent leads are not auto-moved to Lost Job." + none;
+      btn.textContent = "Confirm Bid Sent"; btn.className = "btn btn-status-bid";
     } else if (action === "lost") {
       title.textContent = "Mark " + name + " as Lost Job?";
       sub.textContent = "This also updates the Apex phone app and is hard to undo. No text will be sent." + none;
@@ -1396,7 +1417,7 @@
     } else if (action === "follow_up_no_answer") {
       const day = nextBusinessDay();
       title.textContent = "No answer — reschedule " + name + "?";
-      sub.textContent = "They stay in Follow Up. This adds one to the No answer counter and sets the callback for " + day + " (next business day). No text is sent now. This does not count toward the 5-attempt Lost Job rule." + none;
+      sub.textContent = "They stay in Follow Up. This adds one to the No answer counter and sets the callback for " + day + " (next business day). No text is sent now. This does not count toward the 10-attempt Lost Job rule." + none;
       btn.textContent = "Confirm — No answer"; btn.className = "btn btn-status-na";
     } else if (action === "voicemail") {
       title.textContent = "Mark " + name + " as Voicemail (Didn't Answer)?";
@@ -1447,9 +1468,10 @@
         const d = res.followUpDate || (extra && extra.date) || "the next business day";
         msg = name + ": no answer counted" + (n != null ? " (" + n + ")" : "") + ". Follow-up rescheduled for " + d + ". No text was sent.";
       }
-      else if (apiAction === "no_answer") msg = name + " moved to Didn't Answer. The usual Didn't Answer text was sent.";
+      else if (apiAction === "no_answer") msg = (res.lead && res.lead.stage === "bid_sent") ? name + " stayed in Bid Sent. No text was sent." : name + " moved to Didn't Answer. The usual Didn't Answer text was sent.";
       else if (apiAction === "follow_up") msg = name + " moved to Follow Ups" + (extra && extra.date ? ". A text is scheduled for " + extra.date + " at 9:00 AM Mountain Time." : ".");
       else if (apiAction === "sold") msg = name + " marked Sold in the Apex app. No text was sent.";
+      else if (apiAction === "bid_sent") msg = name + " marked Bid Sent in the Apex app. No text was sent.";
       else if (apiAction === "lost") msg = name + " marked Lost Job in the Apex app. No text was sent.";
       else if (apiAction === "active") msg = name + " moved to Active in the Apex app. No text was sent.";
       toast(msg, 5000);
@@ -1476,6 +1498,8 @@
   $("lv-na").addEventListener("click", () => { if (!viewerBlockedText()) viewerOpenHard("no_answer"); });
   $("lv-vm").addEventListener("click", () => { if (!viewerBlockedText()) viewerOpenHard("voicemail"); });
   $("lv-active").addEventListener("click", () => viewerOpenHard("active"));
+  const lvBid = $("lv-bid");
+  if (lvBid) lvBid.addEventListener("click", () => viewerOpenHard("bid_sent"));
   $("lv-sold").addEventListener("click", () => viewerOpenHard("sold"));
   $("lv-lost").addEventListener("click", () => viewerOpenHard("lost"));
   $("lv-hard-cancel").addEventListener("click", viewerBack);
@@ -1605,7 +1629,7 @@
       const snap = await api("/api/bad-phone/restore", { method: "POST", body: JSON.stringify({ phoneId }) });
       state = snap;
       const r = snap.restoreResult || {};
-      toast(r.leadRestored ? (num + " is back on " + name + ", and " + name + " is back in " + (({ claimed: "Active", no_answer: "Didn't Answer", unclaimed: "New Leads", sold: "Sold", lost: "Lost" })[r.stage] || "its list") + ".") : (num + " is back on " + name + "."));
+      toast(r.leadRestored ? (num + " is back on " + name + ", and " + name + " is back in " + (({ claimed: "Active", no_answer: "Didn't Answer", bid_sent: "Bid Sent", unclaimed: "New Leads", sold: "Sold", lost: "Lost" })[r.stage] || "its list") + ".") : (num + " is back on " + name + "."));
       try { render(); } catch (_) {}
     } catch (err2) {
       if (err2.auth) return;
@@ -1839,6 +1863,7 @@
     }
     const canHard = current && current.listName !== "unclaimed" && current.stage !== "unclaimed" && current.id;
     if (canHard && !state.awaitingStatus && !hardConfirmOpen()) {
+      addBtn(actions, "Bid Sent", "btn-status-bid", () => openHardConfirm("bid_sent"));
       addBtn(actions, "Sold", "btn-green", () => openHardConfirm("sold"));
       addBtn(actions, "Lost Job", "btn-red", () => openHardConfirm("lost"));
     }
@@ -1852,7 +1877,7 @@
       tab.classList.toggle("on", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
     });
-    ["calls_today", "no_answer", "bad_phone", "follow_ups", "active", "sold", "lost"].forEach((k) => {
+    ["calls_today", "no_answer", "bad_phone", "follow_ups", "active", "bid_sent", "sold", "lost"].forEach((k) => {
       const el = $("count-" + k);
       if (el) el.textContent = counts[k] != null ? counts[k] : (lists[k] || []).length;
     });
@@ -2128,7 +2153,7 @@
       kv("Address", card.address),
       kv("State", card.state),
       kv("Scope", card.scope),
-      kv("Status", notion.status || card.pipelineStatus || card.stage),
+      kv("Status", notion.status || card.pipelineStatus || ({ claimed: "Active", no_answer: "Didn't Answer", bid_sent: "Bid Sent", sold: "Sold", lost: "Lost", bad_phone: "Bad Phone Number", unclaimed: "New Lead" })[card.stage] || card.stage),
       kv("No-answer", (card.noAnswerLimit != null)
         ? String(card.noAnswerAttempts != null ? card.noAnswerAttempts : 0) + "/" + String(card.noAnswerLimit)
         : ""),
@@ -2385,7 +2410,7 @@
       const late = l.callsTodayLeftover ? " late" : "";
       badges.push(`<span class="badge fu${late}" title="Follow-up date">FU ${esc(label)}</span>`);
     }
-    const lim = l.noAnswerLimit || 5;
+    const lim = l.noAnswerLimit || 10;
     const att = l.noAnswerAttempts != null ? l.noAnswerAttempts : 0;
     if (att > 0) badges.push(`<span class="attempts${att >= lim - 1 ? " hot" : ""}">${att}/${lim}</span>`);
     const fuList = l.listName === "calls_today" || l.listName === "follow_ups" || l.needsFollowUp;
@@ -2502,7 +2527,7 @@
     return `${m}m ${s}s`;
   }
   function tagClass(outcome) {
-    if (outcome === "answered" || outcome === "follow_up" || outcome === "sold") return "ok";
+    if (outcome === "answered" || outcome === "follow_up" || outcome === "sold" || outcome === "bid_sent") return "ok";
     if (outcome === "voicemail") return "vm";
     if (outcome === "no-answer" || outcome === "no_answer" || outcome === "missed" || outcome === "failed" || outcome === "lost" || outcome === "fu_no_answer") return "na";
     if (outcome === "dialed" || outcome === "calling") return "vm";

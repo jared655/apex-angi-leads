@@ -309,6 +309,25 @@ export function listNoAnswer(userId: string): LeadPublic[] {
   return rows.map((row) => toPublicLead(row, userId));
 }
 
+export function listBidSent(userId: string): LeadPublic[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM leads
+       WHERE claimed_by = ? AND stage = 'bid_sent'
+       ORDER BY updated_at DESC`
+    )
+    .all(userId) as LeadRow[];
+  return rows.map((row) => toPublicLead(row, userId));
+}
+
+/** True after a rep has marked this lead Bid Sent at least once. */
+export function leadHasBidSent(leadId: string): boolean {
+  const row = db
+    .prepare("SELECT 1 AS n FROM lead_events WHERE lead_id = ? AND type = 'bid_sent' LIMIT 1")
+    .get(leadId) as { n: number } | undefined;
+  return Boolean(row);
+}
+
 export function listArchive(userId: string, stage?: "sold" | "lost"): LeadPublic[] {
   const rows = (
     stage
@@ -624,7 +643,7 @@ export function claimUploadedLeads(
   return { leads, claimed: leads.length };
 }
 
-const REBUCKET_STAGES = new Set(["claimed", "no_answer", "sold", "lost"]);
+const REBUCKET_STAGES = new Set(["claimed", "no_answer", "bid_sent", "sold", "lost"]);
 
 export function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -655,7 +674,7 @@ export function followUpLead(
   if (!lead) return { error: "Lead not found", status: 404 };
   if (lead.claimed_by !== userId) return { error: "This lead is not in your pipeline", status: 403 };
   if (!REBUCKET_STAGES.has(lead.stage)) {
-    return { error: "Only claimed, didn't-answer, sold, or lost leads can move to follow-up", status: 409 };
+    return { error: "Only claimed, didn't-answer, bid-sent, sold, or lost leads can move to follow-up", status: 409 };
   }
   if (typeof date === "string" && !isIsoDate(date)) {
     return { error: "date must be YYYY-MM-DD", status: 400 };
@@ -734,8 +753,18 @@ export function markActive(leadId: string, userId: string, note?: string): LeadP
   const lead = getLead(leadId);
   if (!lead) return { error: "Lead not found", status: 404 };
   if (lead.claimed_by !== userId) return { error: "This lead is not in your pipeline", status: 403 };
+  if (lead.stage === "bid_sent") {
+    const ts = nowIso();
+    db.prepare(
+      `UPDATE leads SET stage = 'claimed', needs_follow_up = 0, follow_up_at = NULL, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
+    ).run(ts, leadId);
+    addEvent(leadId, "back_to_active", userId, note?.trim() || "Moved back to active");
+    bumpSyncRevision();
+    emit({ type: "lead.updated", leadId });
+    return toPublicLead(getLead(leadId)!, userId);
+  }
   if (lead.stage !== "claimed" || !lead.needs_follow_up) {
-    return { error: "Only follow-up leads can move back to active", status: 409 };
+    return { error: "Only follow-up or bid-sent leads can move back to active", status: 409 };
   }
 
   const ts = nowIso();
@@ -756,8 +785,8 @@ export function markSold(leadId: string, userId: string, note?: string): LeadPub
   if (lead.stage === "sold") {
     return toPublicLead(lead, userId);
   }
-  if (lead.stage !== "claimed" && lead.stage !== "no_answer" && lead.stage !== "lost") {
-    return { error: "Only claimed, didn't-answer, or lost leads can be marked sold", status: 409 };
+  if (lead.stage !== "claimed" && lead.stage !== "no_answer" && lead.stage !== "bid_sent" && lead.stage !== "lost") {
+    return { error: "Only claimed, didn't-answer, bid-sent, or lost leads can be marked sold", status: 409 };
   }
 
   const ts = nowIso();
@@ -777,8 +806,8 @@ export function markLost(leadId: string, userId: string, note?: string): LeadPub
   if (lead.stage === "lost") {
     return toPublicLead(lead, userId);
   }
-  if (lead.stage !== "claimed" && lead.stage !== "no_answer" && lead.stage !== "sold") {
-    return { error: "Only claimed, didn't-answer, or sold leads can be marked lost", status: 409 };
+  if (lead.stage !== "claimed" && lead.stage !== "no_answer" && lead.stage !== "bid_sent" && lead.stage !== "sold") {
+    return { error: "Only claimed, didn't-answer, bid-sent, or sold leads can be marked lost", status: 409 };
   }
 
   const ts = nowIso();
@@ -786,6 +815,27 @@ export function markLost(leadId: string, userId: string, note?: string): LeadPub
     `UPDATE leads SET stage = 'lost', lost_at = ?, needs_follow_up = 0, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
   ).run(ts, ts, leadId);
   addEvent(leadId, "lost", userId, note?.trim() || null);
+  bumpSyncRevision();
+  emit({ type: "lead.updated", leadId });
+  return toPublicLead(getLead(leadId)!, userId);
+}
+
+export function markBidSent(leadId: string, userId: string, note?: string): LeadPublic | { error: string; status: number } {
+  const lead = getLead(leadId);
+  if (!lead) return { error: "Lead not found", status: 404 };
+  if (lead.claimed_by !== userId) return { error: "This lead is not in your pipeline", status: 403 };
+  if (lead.stage === "bid_sent") {
+    return toPublicLead(lead, userId);
+  }
+  if (lead.stage !== "claimed" && lead.stage !== "no_answer" && lead.stage !== "sold" && lead.stage !== "lost") {
+    return { error: "Only claimed, didn't-answer, sold, or lost leads can be marked bid sent", status: 409 };
+  }
+
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE leads SET stage = 'bid_sent', needs_follow_up = 0, follow_up_date = NULL, follow_up_sent_at = NULL, updated_at = ? WHERE id = ?`
+  ).run(ts, leadId);
+  addEvent(leadId, "bid_sent", userId, note?.trim() || "Bid sent");
   bumpSyncRevision();
   emit({ type: "lead.updated", leadId });
   return toPublicLead(getLead(leadId)!, userId);
@@ -800,6 +850,7 @@ const PRIOR_OUTREACH_EVENTS = new Set([
   "back_to_active",
   "sold",
   "lost",
+  "bid_sent",
 ]);
 
 /** True when this lead has no earlier no-answer, outbound text, follow-up, or sold/lost history. */
@@ -818,8 +869,8 @@ export async function markNoAnswer(
   const lead = getLead(leadId);
   if (!lead) return { error: "Lead not found", status: 404 };
   if (lead.claimed_by !== userId) return { error: "This lead is not in your pipeline", status: 403 };
-  if (lead.stage !== "claimed" && lead.stage !== "sold" && lead.stage !== "lost") {
-    return { error: "Only claimed, sold, or lost leads can be marked didn't answer", status: 409 };
+  if (lead.stage !== "claimed" && lead.stage !== "sold" && lead.stage !== "lost" && lead.stage !== "bid_sent") {
+    return { error: "Only claimed, bid-sent, sold, or lost leads can be marked didn't answer", status: 409 };
   }
 
   // Decide BEFORE we record this no_answer event, otherwise every lead looks "not first".
@@ -905,7 +956,7 @@ export function markLeadPhoneBad(
   };
 }
 
-const RESTORABLE_STAGES = new Set(["unclaimed", "claimed", "no_answer", "sold", "lost"]);
+const RESTORABLE_STAGES = new Set(["unclaimed", "claimed", "no_answer", "bid_sent", "sold", "lost"]);
 
 /** Undo a Bad Phone Number: the number goes back on its lead. If the lead had moved to
  *  Bad Phone Number because that was its last number, it returns to the list it was in. */

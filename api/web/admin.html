@@ -206,6 +206,7 @@
             ${stat("No answers", user.stats.noAnswers)}
             ${stat("Sold", user.stats.sold)}
             ${stat("Lost", user.stats.lost)}
+            ${stat("Bid Sent", user.stats.bidSent || 0)}
           </div>
           <div class="row">
             <button class="ghost" data-act="pipeline" data-id="${user.id}" data-name="${user.displayName}">Pipeline</button>
@@ -252,7 +253,12 @@
     }
     function stageLabel(lead) {
       if (lead.stage === "bad_phone") return "Bad Phone Number";
-      const inbox = lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : lead.inbox === "website" ? " · New Leads by Website" : " · New Leads by Angi") : "";
+      if (lead.stage === "bid_sent") return "Bid Sent";
+      if (lead.stage === "claimed") return lead.needs_follow_up ? "Follow Up" : "Active";
+      if (lead.stage === "no_answer") return "Didn't Answer";
+      if (lead.stage === "sold") return "Sold";
+      if (lead.stage === "lost") return "Lost";
+      const inbox = lead.stage === "unclaimed" ? (lead.inbox === "upload" ? " · Uploaded Leads" : lead.inbox === "website" ? " · New Leads by Website" : lead.inbox === "thumbtack" ? " · New Leads by Thumbtack" : " · New Leads by Angi") : "";
       return lead.stage + inbox + (lead.needs_follow_up ? " · follow up" : "");
     }
     function phoneButtons(lead) {

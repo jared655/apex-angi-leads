@@ -996,14 +996,14 @@ def test_lost_when_dialer_stopped_does_not_start_it(tmp_path, monkeypatch):
 
 
 def test_attempts_shown_and_fifth_marks_lost(tmp_path, monkeypatch):
-    """The 5th no-answer click auto-POSTs /lost. Leads already at ≥5 are not auto-moved."""
+    """The 10th no-answer click auto-POSTs /lost. Leads already at ≥10 are not auto-moved."""
     _wire(monkeypatch)
     d = Dialer(db_path=tmp_path / "t.sqlite")
     d.refresh_lists()
     jay = next(p for p in d.lists["no_answer"] if p["id"] == "L1")
     # Jay already has 1 Apex no_answer event.
     assert jay["noAnswerAttempts"] >= 1
-    assert jay["noAnswerLimit"] == 5
+    assert jay["noAnswerLimit"] == 10
 
     live = []
 
@@ -1017,12 +1017,11 @@ def test_attempts_shown_and_fifth_marks_lost(tmp_path, monkeypatch):
     monkeypatch.setattr("app.leads.set_lead_status", spy)
     monkeypatch.setattr("app.state.leadsmod.set_lead_status", spy)
 
-    # Four local attempts already recorded: the next click is the 5th.
-    # Seed 4 (Apex already has 1; attempt_count = max(events, local) = 4).
+    # Nine local attempts already recorded: the next click is the 10th.
     with d._conn() as c:
         c.execute("INSERT INTO attempts (lead_id, count, updated_at) VALUES (?, ?, ?)",
-                  ("L1", 4, "2026-11-12T00:00:00Z"))
-    assert d.attempt_count("L1") == 4
+                  ("L1", 9, "2026-11-12T00:00:00Z"))
+    assert d.attempt_count("L1") == 9
 
     d.current = jay
     d.current_raw = d._raw("L1")
@@ -1034,17 +1033,17 @@ def test_attempts_shown_and_fifth_marks_lost(tmp_path, monkeypatch):
     auto = snap.get("autoLost") or result.get("autoLost")
     assert auto, (snap.keys(), result)
     assert auto["leadId"] == "L1"
-    assert auto["attempts"] == 5
+    assert auto["attempts"] == 10
     assert auto["smsPossible"] is False
     lost_calls = [c for c in live if c["action"] == "lost"]
     assert len(lost_calls) == 1
     assert lost_calls[0]["dry_run"] is False
-    assert "5 no-answer" in (lost_calls[0]["note"] or "")
+    assert "10 no-answer" in (lost_calls[0]["note"] or "")
 
-    # A 6th click must NOT fire Lost again (already at/above 5 before this click).
+    # An 11th click must NOT fire Lost again (already at/above 10 before this click).
     live.clear()
     with d._conn() as c:
-        c.execute("UPDATE attempts SET count = 5 WHERE lead_id = ?", ("L1",))
+        c.execute("UPDATE attempts SET count = 10 WHERE lead_id = ?", ("L1",))
     snap2 = d.apply_status("no_answer")
     assert not (snap2.get("autoLost"))
     assert not [c for c in live if c["action"] == "lost"]

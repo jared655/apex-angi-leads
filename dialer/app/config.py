@@ -139,7 +139,7 @@ CURRENT_CLIENT_STATUSES = {
 MOUNTAIN = "America/Denver"
 
 # After this many no-answer / voicemail attempts, auto-move the lead to Lost (no SMS).
-NO_ANSWER_LOST_AFTER = 5
+NO_ANSWER_LOST_AFTER = 10
 
 # Optional: when Jared presses "This is voicemail", send the Quo desktop app's hang-up
 # shortcut to end the call (Windows only; see app/hangup.py). OFF unless turned on in .env.

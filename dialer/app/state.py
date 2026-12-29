@@ -1073,7 +1073,7 @@ class Dialer:
         A Move to on a *different* lead does not interrupt the current call.
         Follow-up No Answer keeps the lead in Follow Up, sets the callback
         to the next business day (America/Denver), and increments a separate
-        follow-up no-answer counter. It does not increment the 5-strike
+        follow-up no-answer counter. It does not increment the 10-strike
         no-answer attempts and never auto-Lost. No text is sent by this
         action (the Apex date-picker follow-up path is used, so a 9:00 AM
         Mountain Time text may still be scheduled for the new date).
@@ -1267,18 +1267,19 @@ class Dialer:
         if lid and not is_inbound:
             self._release_remote_lock(lid)
         auto_lost = None
-        # Count a no-answer / voicemail attempt. If this click is the 5th,
+        # Count a no-answer / voicemail attempt. If this click is the 10th,
         # automatically mark Lost (no SMS). Do not auto-move leads that
-        # already had ≥5 before this click. Incoming-call status clicks
-        # never increment attempts and never auto-Lost.
+        # already had ≥10 before this click. Incoming-call status clicks
+        # never increment attempts and never auto-Lost. Bid Sent leads stay put.
         if (action in {"no_answer", "no-answer", "didnt_answer", "voicemail"} and not dry_run and lid and not is_inbound and not is_manual):
             before = attempts_before if attempts_before is not None else self.attempt_count(lid)
             after = self.record_attempt(lid, source="dialer", base=before)
             result = dict(result or {})
             result["attempts"] = after
-            result["attemptLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 5)
+            result["attemptLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 10)
             limit = result["attemptLimit"]
-            if before < limit and after >= limit:
+            stage_now = str((lead or {}).get("stage") or (result.get("lead") or {}).get("stage") or "").lower()
+            if before < limit and after >= limit and stage_now != "bid_sent":
                 lost = leadsmod.set_lead_status(
                     lid,
                     "lost",
@@ -1611,7 +1612,7 @@ class Dialer:
             return int((self._find_public(lead_id) or {}).get("noAnswerAttempts") or 0)
 
     def reset_attempts(self, lead_id: str) -> int:
-        """Set the local no-answer counter to 0 so the 5-attempt rule starts fresh."""
+        """Set the local no-answer counter to 0 so the 10-attempt rule starts fresh."""
         if not lead_id:
             return 0
         now = datetime.now(timezone.utc).isoformat()
@@ -1652,7 +1653,7 @@ class Dialer:
         return nxt
 
     def followup_no_answer_count(self, lead_id: str) -> int:
-        """Local follow-up no-answer count. Separate from the 5-strike attempts table."""
+        """Local follow-up no-answer count. Separate from the 10-strike attempts table."""
         if not lead_id:
             return 0
         with self._conn() as c:
@@ -1665,7 +1666,7 @@ class Dialer:
         return max(0, int(row["count"]))
 
     def record_followup_no_answer(self, lead_id: str) -> int:
-        """Increment the follow-up no-answer counter by one. Never touches 5-strike attempts."""
+        """Increment the follow-up no-answer counter by one. Never touches 10-strike attempts."""
         if not lead_id:
             return 0
         now = datetime.now(timezone.utc).isoformat()
@@ -1702,7 +1703,7 @@ class Dialer:
             return pub
         lid = pub["id"]
         pub["noAnswerAttempts"] = self.attempt_count(lid)
-        pub["noAnswerLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 5)
+        pub["noAnswerLimit"] = getattr(config, "NO_ANSWER_LOST_AFTER", 10)
         pub["followUpNoAnswerCount"] = self.followup_no_answer_count(lid)
         return pub
 

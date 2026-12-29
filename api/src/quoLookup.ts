@@ -81,9 +81,12 @@ export async function quoProxyList(
   const apiKey = process.env.QUO_API_KEY?.trim();
   if (!apiKey) return { data: [], skipped: "QUO_API_KEY not configured" };
   if (!phoneNumberId) return { data: [], skipped: "This account has no Quo line" };
-  const params = new URLSearchParams({ phoneNumberId, limit: "30" });
   const to = participant ? normalizePhone(participant) : null;
-  if (to) params.set("participant", to);
+  // Quo v1 list messages/calls requires participants (E.164) and maxResults. See:
+  // GET /v1/messages and GET /v1/calls — participants is repeated without brackets.
+  if (!to) return { data: [], skipped: "A participant phone number is required" };
+  const params = new URLSearchParams({ phoneNumberId, maxResults: "30" });
+  params.append("participants", to);
   const headers = { Authorization: apiKey, "Quo-Api-Version": "2026-03-30" };
   try {
     const res = await fetchImpl(`https://api.quo.com/v1/${kind}?${params.toString()}`, { headers });

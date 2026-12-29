@@ -87,6 +87,8 @@ How to send files
 ━━━━━━━━━━━━━━━━━━━━
 Reply with attachments or a link (Google Drive, Dropbox, etc.). PDFs and clear photos/sketches work best. Include the project address in file names if you can.
 
+You can also use our upload page to send your photos, video, measurements, a simple layout drawing and any city or HOA letters. It works from your phone and you don't need an account: https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa
+
 Once we have this package, we’ll confirm your IC (initial concept) due date and our drafter will begin. If anything doesn’t apply, note “N/A.”
 
 Thanks again — we’re looking forward to working with you.
@@ -163,6 +165,8 @@ If you don’t have plans: a simple sketch with rough dimensions plus clear phot
 How to send files
 ━━━━━━━━━━━━━━━━━━━━
 Reply with attachments or a link. PDFs and clear photos work best. Include the project address in file names if you can.
+
+You can also use our upload page to send your photos, video, measurements, a simple layout drawing and any city or HOA letters. It works from your phone and you don't need an account: https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa
 
 Once we have this package, we’ll confirm your IC due date and our drafter will begin. If something doesn’t apply, note “N/A.”
 
@@ -241,6 +245,8 @@ If you have no plans, that is common for retroactive work — clear photos + sit
 How to send files
 ━━━━━━━━━━━━━━━━━━━━
 Reply with attachments or a link. PDFs, notices, and clear photos work best. Include the project address in file names if you can.
+
+You can also use our upload page to send your photos, video, measurements, a simple layout drawing and any city or HOA letters. It works from your phone and you don't need an account: https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa
 
 Once we have access and this package, we’ll confirm your IC due date and schedule measure if needed. If something doesn’t apply, note “N/A.”
 
@@ -328,6 +334,8 @@ If you don’t have plans: clear, well-lit photos of the attachment wall(s), ove
 How to send files
 ━━━━━━━━━━━━━━━━━━━━
 Reply to this email with attachments, or share a link (Google Drive, Dropbox, etc.). PDFs and clear photos work best. Please include the project address in the file names if you can.
+
+You can also use our upload page to send your photos, video, measurements, a simple layout drawing and any city or HOA letters. It works from your phone and you don't need an account: https://fortunate-tea-9f9.notion.site/444de42502e881eb9b5df990399455aa
 
 Once we have this package, we’ll confirm your IC (initial concept) due date and our drafter will begin. If anything above doesn’t apply, just note “N/A.”
 

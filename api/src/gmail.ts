@@ -70,7 +70,12 @@ function escapeHtml(text: string): string {
 }
 
 export function intakeEmailHtml(text: string): string {
-  return `<pre style="font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.55;white-space:pre-wrap;color:#1B242C">${escapeHtml(text)}</pre>`;
+  const escaped = escapeHtml(text);
+  const linked = escaped.replace(
+    /https?:\/\/[^\s<]+/g,
+    (url) => `<a href="${url}">${url}</a>`
+  );
+  return `<pre style="font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.55;white-space:pre-wrap;color:#1B242C">${linked}</pre>`;
 }
 
 export async function defaultSendMail(opts: Parameters<SendMailFn>[0]): Promise<void> {

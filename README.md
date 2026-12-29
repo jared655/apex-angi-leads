@@ -253,6 +253,8 @@ If the QR does nothing on iOS, in Expo Go tap “Enter URL manually” and paste
 
 Settings → **Expo Go** / API line must show the LAN or tunnel URL, not `127.0.0.1`. Inject a demo lead (or a real Angi lead) — both phones should see it in Unclaimed with an in-app banner. Remote Expo Push is registered only in a development or production build, not Expo Go Android (SDK 53 removed it and throws if called).
 
+Remote lead dings (sound + lock-screen alert) need a rebuilt EAS app and the updated API. See **[PUSH-NOTIFICATIONS.md](PUSH-NOTIFICATIONS.md)**.
+
 ## EAS / TestFlight / Play (can wait)
 
 Not needed to test on device. When you want a home-screen icon without Expo Go: Expo account + Apple Developer (~$99/year) + Play Console (~$25). Then from `mobile/`: `eas login`, `eas init`, `eas build --platform ios --profile preview`, `eas build --platform android --profile preview`. Full notes stay in git history / ask when you are ready to ship stores.
@@ -262,6 +264,8 @@ Not needed to test on device. When you want a home-screen icon without Expo Go: 
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/auth/login` | `{ email, password }` |
+| POST | `/api/auth/push-token` | Register this device for lead dings |
+| POST | `/api/auth/push-token/unregister` | Drop this device on sign-out |
 | GET | `/api/leads/unclaimed` | Shared inbox |
 | POST | `/api/leads/:id/claim` | 409 if already claimed |
 | GET | `/api/leads/mine` | Claimed / active for the caller |

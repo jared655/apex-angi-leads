@@ -329,6 +329,7 @@ export function deleteOwnAccount(userId: string, password: string): { ok: true }
   db.prepare(
     `UPDATE users SET status = 'disabled', expo_push_token = NULL, email = ?, password_hash = ?, quo_number = NULL WHERE id = ?`
   ).run(retired, bcrypt.hashSync(randomUUID(), 10), userId);
+  db.prepare("DELETE FROM push_tokens WHERE user_id = ?").run(userId);
   return { ok: true };
 }
 

@@ -28,6 +28,15 @@
     #login { max-width: 420px; margin: 10vh auto; }
     .muted { color: #667; font-size: 13px; }
     #msg { min-height: 1.2em; }
+    th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+    th.sortable:hover { color: var(--brass); }
+    .attempts-cell { white-space: nowrap; }
+    .attempts-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+    .attempts-hot .attempts-count { color: #8a4b08; }
+    .attempts-limit .attempts-count { color: var(--danger); }
+    tr.attempts-hot { background: #fff4e0; }
+    tr.attempts-limit { background: #f8e4e4; }
+    .attempts-when { display: block; font-weight: 400; }
   </style>
 </head>
 <body>
@@ -99,8 +108,16 @@
       </section>
       <section id="leads-section">
         <h2 id="pipeline-label">All leads</h2>
+        <p class="muted">Attempts are Didn't Answer / voicemail misses that count toward the 10-attempt Lost rule — the same number the dialer uses. Follow-up No answer counts are separate and are not shown here. Rows at 8 or more attempts are highlighted.</p>
         <div class="row" style="margin-bottom: 8px">
           <button id="show-all" class="ghost" type="button">Show every lead</button>
+          <label class="muted" for="lead-sort" style="margin: 0;">Sort
+            <select id="lead-sort" style="width: auto; margin: 0 0 0 6px;">
+              <option value="updated">Recently updated</option>
+              <option value="attempts-desc">Attempts (high to low)</option>
+              <option value="attempts-asc">Attempts (low to high)</option>
+            </select>
+          </label>
           <select id="reassign-user"></select>
           <button id="reassign" type="button">Reassign selected</button>
           <button id="release" class="ghost" type="button">Return selected to new leads</button>
@@ -115,7 +132,7 @@
           <button id="save-details" type="button">Save on selected leads</button>
         </div>
         <table>
-          <thead><tr><th></th><th>Name</th><th>State</th><th>Phones</th><th>Lead type</th><th>Notes</th><th>Stage</th><th>Owner</th><th>Follow up</th></tr></thead>
+          <thead><tr><th></th><th>Name</th><th>State</th><th>Phones</th><th>Lead type</th><th>Notes</th><th>Stage</th><th>Owner</th><th>Follow up</th><th class="sortable" id="sort-attempts" title="Sort by attempts">Attempts</th></tr></thead>
           <tbody id="leads"></tbody>
         </table>
         <h3>Bad Phone Number</h3>
@@ -191,6 +208,43 @@
     let allLeads = [];
     let leadOwners = {};
     let pipelineUserId = "";
+    let leadSort = "updated";
+    function formatAttemptWhen(value) {
+      if (!value) return "";
+      return String(value).replace("T", " ").slice(0, 16);
+    }
+    function attemptLimitOf(lead) {
+      const n = Number(lead && lead.attemptLimit);
+      return Number.isFinite(n) && n > 0 ? n : 10;
+    }
+    function attemptsOf(lead) {
+      const n = Number(lead && lead.attempts);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    }
+    function attemptRowClass(lead) {
+      const att = attemptsOf(lead);
+      const lim = attemptLimitOf(lead);
+      if (att >= lim) return "attempts-limit";
+      if (att >= Math.max(1, lim - 2)) return "attempts-hot";
+      return "";
+    }
+    function sortedLeads(rows) {
+      const copy = rows.slice();
+      if (leadSort === "attempts-desc") {
+        copy.sort((a, b) => attemptsOf(b) - attemptsOf(a) || String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+      } else if (leadSort === "attempts-asc") {
+        copy.sort((a, b) => attemptsOf(a) - attemptsOf(b) || String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+      }
+      return copy;
+    }
+    function attemptsCell(lead) {
+      const att = attemptsOf(lead);
+      const lim = attemptLimitOf(lead);
+      const when = formatAttemptWhen(lead.last_attempt_at);
+      const hot = att >= Math.max(1, lim - 2) && att < lim ? " attempts-hot" : "";
+      const limit = att >= lim ? " attempts-limit" : "";
+      return `<td class="attempts-cell${hot}${limit}"><span class="attempts-count">${att}/${lim}</span>${when ? `<span class="muted attempts-when">${esc(when)}</span>` : `<span class="muted attempts-when">—</span>`}</td>`;
+    }
     async function load() {
       const overview = await api("/admin/overview");
       const leads = await api("/admin/leads");
@@ -267,9 +321,10 @@
       return nums.map((num) => `<span class="phone-line">${esc(num)} <button type="button" class="ghost" data-bad-lead="${esc(lead.id)}" data-bad-phone="${esc(num)}" data-bad-name="${esc(lead.customer_name)}" data-bad-only="${nums.length === 1 ? "1" : "0"}">Bad phone number</button></span>`).join("<br>");
     }
     function renderLeads() {
-      const rows = pipelineUserId ? allLeads.filter((lead) => lead.claimed_by === pipelineUserId) : allLeads;
+      const filtered = pipelineUserId ? allLeads.filter((lead) => lead.claimed_by === pipelineUserId) : allLeads;
+      const rows = sortedLeads(filtered);
       $("leads").innerHTML = rows.map((lead) => `
-        <tr>
+        <tr class="${attemptRowClass(lead)}">
           <td><input type="checkbox" value="${esc(lead.id)}" /></td>
           <td>${esc(lead.customer_name)}</td>
           <td>${esc(lead.state || "")}</td>
@@ -279,10 +334,15 @@
           <td>${esc(stageLabel(lead))}</td>
           <td>${esc(leadOwners[lead.claimed_by] || "—")}</td>
           <td>${esc(lead.follow_up_date || "")}</td>
-        </tr>`).join("") || `<tr><td colspan="9">No leads in this pipeline.</td></tr>`;
+          ${attemptsCell(lead)}
+        </tr>`).join("") || `<tr><td colspan="10">No leads in this pipeline.</td></tr>`;
       $("leads").querySelectorAll("[data-bad-phone]").forEach((btn) => {
         btn.onclick = () => markBadPhone(btn);
       });
+      const sortSel = $("lead-sort");
+      if (sortSel) sortSel.value = leadSort;
+      const header = $("sort-attempts");
+      if (header) header.textContent = leadSort === "attempts-desc" ? "Attempts ↓" : leadSort === "attempts-asc" ? "Attempts ↑" : "Attempts";
     }
     function renderBadPhones(rows) {
       const body = $("bad-phones");
@@ -330,6 +390,14 @@
     $("show-all").onclick = () => {
       pipelineUserId = "";
       $("pipeline-label").textContent = "All leads";
+      renderLeads();
+    };
+    $("lead-sort").onchange = () => {
+      leadSort = $("lead-sort").value || "updated";
+      renderLeads();
+    };
+    $("sort-attempts").onclick = () => {
+      leadSort = leadSort === "attempts-desc" ? "attempts-asc" : "attempts-desc";
       renderLeads();
     };
     function selectedIds() {

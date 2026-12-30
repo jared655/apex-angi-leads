@@ -1,7 +1,9 @@
 import { parse } from "csv-parse/sync";
 import { randomUUID } from "node:crypto";
 import { db, nowIso } from "./db.ts";
+import { ensureDialerTables } from "./dialerState.ts";
 import { INBOX_LABEL, inboxCounts, insertNormalizedLead, leadInbox } from "./leads.ts";
+import { lostAfter } from "./outcomes.ts";
 import { activePhones, collectPhones, isPhoneHeader, knownPhoneKeys, phoneKey } from "./phones.ts";
 import { withUploadNotifyBatch } from "./push.ts";
 import { listTemplates, updateTemplate } from "./templates.ts";
@@ -244,14 +246,46 @@ export function adminSaveTemplate(key: string, body: string, actorId: string) {
 }
 
 export function listAllLeads(limit = 500) {
+  ensureDialerTables();
+  const attemptLimit = lostAfter();
+  // Same counter the dialer uses for the 10-attempt auto-Lost rule: the current
+  // owner's dialer_attempts.count. Follow-up "No answer" lives in a separate table
+  // and is not included. Unclaimed leads keep any leftover counts from earlier owners.
   const rows = db
     .prepare(
-      `SELECT id, customer_name, phone, state, stage, claimed_by, needs_follow_up, follow_up_date, source, external_id, service, description, updated_at
-       FROM leads ORDER BY updated_at DESC LIMIT ?`
+      `SELECT
+         l.id, l.customer_name, l.phone, l.state, l.stage, l.claimed_by, l.needs_follow_up,
+         l.follow_up_date, l.source, l.external_id, l.service, l.description, l.updated_at,
+         COALESCE(
+           CASE
+             WHEN l.claimed_by IS NOT NULL THEN owner_att.count
+             ELSE totals.attempts
+           END,
+           0
+         ) AS attempts,
+         CASE
+           WHEN l.claimed_by IS NOT NULL THEN owner_att.updated_at
+           ELSE totals.last_attempt_at
+         END AS last_attempt_at
+       FROM leads l
+       LEFT JOIN dialer_attempts owner_att
+         ON owner_att.lead_id = l.id AND owner_att.user_id = l.claimed_by
+       LEFT JOIN (
+         SELECT lead_id, SUM(count) AS attempts, MAX(updated_at) AS last_attempt_at
+         FROM dialer_attempts
+         GROUP BY lead_id
+       ) totals ON totals.lead_id = l.id
+       ORDER BY l.updated_at DESC
+       LIMIT ?`
     )
-    .all(Math.min(limit, 2000)) as Array<Record<string, unknown> & { id: string; phone: string | null }>;
+    .all(Math.min(limit, 2000)) as Array<
+    Record<string, unknown> & { id: string; phone: string | null; attempts: number; last_attempt_at: string | null }
+  >;
   return rows.map((row) => ({
     ...row,
+    attempts: Number(row.attempts) || 0,
+    last_attempt_at: row.last_attempt_at || null,
+    attemptLimit,
     phones: activePhones(row.id, row.phone),
     inbox: leadInbox({
       source: row.source == null ? null : String(row.source),

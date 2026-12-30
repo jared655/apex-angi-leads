@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS dialer_locks (
 
 CREATE INDEX IF NOT EXISTS idx_dialer_outcomes_user_day ON dialer_outcomes(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_dialer_locks_until ON dialer_locks(until_ts);
+CREATE INDEX IF NOT EXISTS idx_dialer_attempts_lead ON dialer_attempts(lead_id);
 `);
 }
 
